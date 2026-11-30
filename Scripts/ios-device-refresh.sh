@@ -28,6 +28,13 @@ mkdir -p "$STATE_DIR" "$(dirname "$LOG")"
 [ -f "$STATE_DIR/config" ] && . "$STATE_DIR/config"
 log() { echo "[$(date -u +%FT%TZ)] $*" >>"$LOG"; [ -t 1 ] && echo "$*"; }
 notify() { osascript -e "display notification \"$1\" with title \"Kanban Code Mobile\"" >/dev/null 2>&1; }
+# The same problem notifies once a day, not on every run.
+PROBLEM="$STATE_DIR/last-problem"
+notify_problem() {
+  if [ "$(cat "$PROBLEM" 2>/dev/null)" = "$1" ] && [ -n "$(find "$PROBLEM" -mmin -1440 2>/dev/null)" ]; then return; fi
+  printf '%s' "$1" >"$PROBLEM"
+  notify "$1"
+}
 
 LOCK="$STATE_DIR/lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
@@ -81,27 +88,51 @@ else SUFFIX=""; fi
 BUNDLE_ID=io.kanbancode.mobile$SUFFIX
 [ "$FREE" = 1 ] && RENEW_DAYS=$FREE_RENEW_DAYS
 
-# Signed out of Xcode, a profile for the app still on disk names the team
-# and signs the build until it ends.
+# Signed out of Xcode, a profile on disk that covers a connected iPhone names
+# the team and the bundle id, and signs the build until it ends. The app ID
+# without a suffix wins over the personal-team one.
+SIGNED_IN=1
+PROFILE_DEVICES=""
 if [ -z "$TEAM" ]; then
+  SIGNED_IN=0
   for profile in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision; do
     [ -f "$profile" ] || continue
-    security cms -D -i "$profile" >"$TMP/profile.plist" 2>/dev/null || continue
-    app_id=$(plutil -extract Entitlements.application-identifier raw "$TMP/profile.plist" 2>/dev/null)
-    ends=$(plutil -extract ExpirationDate raw "$TMP/profile.plist" 2>/dev/null)
-    if [ "${app_id#*.}" = "$BUNDLE_ID" ] && [[ "$ends" > "$(date -u +%FT%TZ)" ]]; then
-      TEAM=${app_id%%.*}
-      break
-    fi
+    security cms -D -i "$profile" >"$TMP/$(basename "$profile").plist" 2>/dev/null
   done
+  read -r TEAM BUNDLE_ID FREE PROFILE_DEVICES < <(python3 - "$TMP" "${KC_IOS_BUNDLE_ID_SUFFIX-.dev}" $DEVICES <<'EOF'
+import datetime as dt, glob, plistlib, sys
+tmp, suffix, devices = sys.argv[1], sys.argv[2], set(sys.argv[3:])
+wanted = ["io.kanbancode.mobile"] + (["io.kanbancode.mobile" + suffix] if suffix else [])
+found = []
+for path in glob.glob(tmp + "/*.mobileprovision.plist"):
+    try:
+        p = plistlib.load(open(path, "rb"))
+        team, bundle = p["Entitlements"]["application-identifier"].split(".", 1)
+        covered = devices & set(p.get("ProvisionedDevices", []))
+        if bundle in wanted and covered and p["ExpirationDate"] > dt.datetime.now(dt.timezone.utc).replace(tzinfo=None):
+            found.append((wanted.index(bundle), -p["ExpirationDate"].timestamp(), team, bundle, int(bool(p.get("LocalProvision"))), covered))
+    except Exception:
+        pass
+if found:
+    _, _, team, bundle, free, covered = min(found, key=lambda f: f[:2])
+    print(team, bundle, free, ",".join(sorted(covered)))
+EOF
+)
+  if [ -z "$TEAM" ]; then
+    log "Xcode is signed out and no profile on disk covers the iPhone; sign in under Xcode > Settings > Apple Accounts"
+    notify_problem "Xcode is signed out: sign in under Xcode > Settings > Apple Accounts"
+    exit 1
+  fi
+  SUFFIX=${BUNDLE_ID#io.kanbancode.mobile}
+  [ "$FREE" = 1 ] && RENEW_DAYS=$FREE_RENEW_DAYS
 fi
-if [ -z "$TEAM" ]; then log "no development team in Xcode; sign in under Xcode > Settings > Apple Accounts"; exit 1; fi
 
 SOURCES=$(git -C "$REPO" log -1 --format=%H -- Apps/iOS Sources/KanbanCodeRemoteKit LocalPackages/SwiftTerm Package.swift Package.resolved)
 
 built=0
 for UDID in $DEVICES; do
   STATE="$STATE_DIR/$UDID.json"
+  if [ $SIGNED_IN = 0 ] && [[ ",$PROFILE_DEVICES," != *",$UDID,"* ]]; then continue; fi
   reason=""
   if [ $FORCE = 1 ]; then reason="forced"; fi
   /bin/rm -f "$TMP/apps.json"
@@ -129,6 +160,16 @@ EOF
   fi
   [ -z "$reason" ] && continue
 
+  # A rebuild cannot renew the profile without an account.
+  if [ $SIGNED_IN = 0 ] && [[ "$reason" == "profile ends"* ]]; then
+    notify_problem "The iPhone app stops opening soon ($reason): sign in under Xcode > Settings > Apple Accounts"
+    continue
+  fi
+  # A build that failed with the same inputs is tried again after six hours.
+  ATTEMPT="$TEAM $BUNDLE_ID $SOURCES $SIGNED_IN"
+  if [ $FORCE = 0 ] && [ "$(cat "$STATE_DIR/last-failure" 2>/dev/null)" = "$ATTEMPT" ] \
+    && [ -n "$(find "$STATE_DIR/last-failure" -mmin -360 2>/dev/null)" ]; then continue; fi
+
   log "$UDID: reinstalling $BUNDLE_ID with team $TEAM ($reason)"
   if [ $built = 0 ]; then
     (cd "$REPO/Apps/iOS" && xcodegen generate --quiet) >>"$LOG" 2>&1
@@ -139,20 +180,23 @@ EOF
         build >"$TMP/build.log" 2>&1; then
       grep -E 'error' "$TMP/build.log" | grep -v DVTDevice | head -5 >>"$LOG"
       log "$UDID: build failed; the installed app is left as is"
-      notify "Could not rebuild the app: see ~/.kanban-code/logs/ios-device-refresh.log"
+      printf '%s' "$ATTEMPT" >"$STATE_DIR/last-failure"
+      notify_problem "Could not rebuild the app: see ~/.kanban-code/logs/ios-device-refresh.log"
       exit 1
     fi
     built=1
+    /bin/rm -f "$STATE_DIR/last-failure"
   fi
   if ! xcrun devicectl device install app --device "$UDID" --timeout 240 "$APP" >>"$LOG" 2>&1; then
     log "$UDID: install failed"
-    notify "Could not install the app on the iPhone"
+    notify_problem "Could not install the app on the iPhone"
     continue
   fi
   expires=$(security cms -D -i "$APP/embedded.mobileprovision" 2>/dev/null | plutil -extract ExpirationDate raw -)
   printf '{"expires":"%s","sources":"%s","bundleId":"%s","team":"%s","installedAt":"%s"}\n' \
     "$expires" "$SOURCES" "$BUNDLE_ID" "$TEAM" "$(date -u +%FT%TZ)" >"$STATE"
   log "$UDID: installed $BUNDLE_ID, profile ends $expires"
+  /bin/rm -f "$PROBLEM"
   notify "Reinstalled on the iPhone ($reason)"
   if [ $FORCE = 1 ] && ! xcrun devicectl device process launch --device "$UDID" --terminate-existing "$BUNDLE_ID" >>"$LOG" 2>&1; then
     log "$UDID: launch failed; if iOS says the developer is not trusted, trust it under Settings > General > VPN & Device Management"
