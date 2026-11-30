@@ -86,6 +86,12 @@ public class LocalProcess {
     
     var io: DispatchIO?
 
+    /// Reads queued on `io` that have not had their final (`done`) callback.
+    /// Never more than one while the process runs (a diagnostic for tests).
+    public var readsInFlight: Int { readCountLock.lock(); defer { readCountLock.unlock() }; return _readsInFlight }
+    private var _readsInFlight = 0
+    private let readCountLock = NSLock()
+
     private let usesMainQueue: Bool
     private let pendingChunkFlushThreshold = 32
     private let pendingTimeSliceNs: UInt64 = 4_000_000
@@ -235,11 +241,28 @@ public class LocalProcess {
 
     /* Total number of bytes read */
     var totalRead = 0
+    /// Queue the next read of up to `readSize` bytes on the pty.
+    ///
+    /// With `lowWater: 1`, DispatchIO calls the handler once per partial
+    /// chunk (`done == false`) and once more when the read ends. Only that
+    /// final call may queue the next read: queuing one per partial chunk
+    /// stacked a read (and its own dispatch queue) behind the open one for
+    /// every burst of output, about one a second for a ticking status line,
+    /// and none of them finished until 128 KB more had arrived.
+    private func scheduleRead() {
+        guard let io else { return }
+        readCountLock.lock(); _readsInFlight += 1; readCountLock.unlock()
+        io.read(offset: 0, length: readSize, queue: readQueue, ioHandler: childProcessRead)
+    }
+
     func childProcessRead (done: Bool, data: DispatchData?, errno: Int32) {
+        if done {
+            readCountLock.lock(); _readsInFlight -= 1; readCountLock.unlock()
+        }
         guard let data else {
             // Re-schedule the read on transient errors to keep the chain alive
-            if !done, running {
-                io?.read(offset: 0, length: readSize, queue: readQueue, ioHandler: childProcessRead)
+            if done, running, errno == EINTR || errno == EAGAIN {
+                scheduleRead()
             }
             return
         }
@@ -249,6 +272,8 @@ public class LocalProcess {
         }
         
         if data.count == 0 {
+            // Only a finished read with no data is end-of-file.
+            guard done else { return }
             childfd = -1
             if running {
                 // Keep process monitor alive so the exit event can still deliver
@@ -283,7 +308,9 @@ public class LocalProcess {
                 self.delegate?.dataReceived(slice: b[...])
             }
         }
-        io?.read(offset: 0, length: readSize, queue: readQueue, ioHandler: childProcessRead)
+        if done {
+            scheduleRead()
+        }
     }
 
 #if os(macOS)
@@ -371,7 +398,7 @@ public class LocalProcess {
             }
             io.setLimit(lowWater: 1)
             io.setLimit(highWater: readSize)
-            io.read(offset: 0, length: readSize, queue: readQueue, ioHandler: childProcessRead)
+            scheduleRead()
             
             // Start subprocess with swift-subprocess asynchronously
             Task {
@@ -470,7 +497,7 @@ public class LocalProcess {
             }
             io.setLimit(lowWater: 1)
             io.setLimit(highWater: readSize)
-            io.read(offset: 0, length: readSize, queue: readQueue, ioHandler: childProcessRead)
+            scheduleRead()
         }
     }
 
