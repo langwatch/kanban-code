@@ -1,6 +1,8 @@
 #!/bin/zsh
 # Usage: Scripts/ios-release/release-testflight.sh [git-ref] [--profile <App Store .mobileprovision>]
 #        (ref default origin/main; it must be pushed)
+#        --archive-run <id> signs and uploads the archive an earlier run of the
+#        iOS workflow made, when only its UI tests failed.
 # Ships Kanban Code iOS to TestFlight. GitHub's Xcode 27 runner archives the
 # app unsigned (the iOS 27.1+ SDK, so iPhone Duo gives it the whole display),
 # then this Mac signs it with the team's Apple Distribution identity, uploads
@@ -13,9 +15,11 @@ HERE=${0:A:h}
 REPO=$(git -C $HERE rev-parse --show-toplevel)
 REF=origin/main
 PROFILE=""
+ARCHIVE_RUN=""
 while (( $# )); do
   case $1 in
     --profile) PROFILE=${2:A}; shift 2 ;;
+    --archive-run) ARCHIVE_RUN=$2; shift 2 ;;
     *) REF=$1; shift ;;
   esac
 done
@@ -24,13 +28,18 @@ BUNDLE=io.kanbancode.mobile
 GH_REPO=langwatch/kanban-code
 A=${KC_IOS_RELEASE_DIR:-$REPO/.claude/tmp/ios-release}
 BUILD=$(date +%Y%m%d%H%M)
-RUN=$A/run-$BUILD
+if [[ -n $ARCHIVE_RUN ]]; then
+  REF=$(gh run view $ARCHIVE_RUN -R $GH_REPO --json headSha -q .headSha)
+  BUILD=$(gh api repos/$GH_REPO/actions/runs/$ARCHIVE_RUN/artifacts -q '.artifacts[].name | select(startswith("ios-archive-")) | ltrimstr("ios-archive-")')
+  [[ -n $BUILD ]] || { echo "run $ARCHIVE_RUN has no archive" >&2; exit 1; }
+fi
+RUN=$A/run-$BUILD${ARCHIVE_RUN:+-from-$ARCHIVE_RUN}
 # Two runs in one minute would share a run folder and delete each other's key on exit.
 mkdir -p $A
 mkdir $RUN 2>/dev/null || { echo "a release run already started this minute ($RUN); start again in a minute" >&2; exit 1; }
 umask 077
 export P8=$RUN/AuthKey.p8
-cleanup() { /bin/rm -f $P8 $RUN/asc.env $RUN/dist.p12 $RUN/private_keys/AuthKey_*.p8 }
+cleanup() { /bin/rm -f $P8 $RUN/asc.env $RUN/dist.p12 $RUN/private_keys/AuthKey_*.p8(N) }
 trap cleanup EXIT
 log() { echo "[$(date +%H:%M:%S)] $*" }
 
@@ -64,10 +73,11 @@ if ! security find-identity -v -p codesigning | grep -q "Apple Distribution: .*(
 fi
 IDENTITY=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Apple Distribution: .*($TEAM)\)\"/\1/p" | head -1)
 
+GH_RUN=$ARCHIVE_RUN
+if [[ -z $GH_RUN ]]; then
 log "archiving on GitHub with Xcode 27"
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 gh workflow run ios.yml -R $GH_REPO --ref main -f build=$BUILD -f sha=$SHA
-GH_RUN=""
 for i in $(seq 1 30); do
   GH_RUN=$(gh run list -R $GH_REPO -w ios.yml -e workflow_dispatch -L 10 --json databaseId,createdAt \
     -q "[.[] | select(.createdAt >= \"$STARTED\")] | last | .databaseId" 2>/dev/null || true)
@@ -77,6 +87,7 @@ done
 [[ -n $GH_RUN && $GH_RUN != null ]] || { log "the workflow run did not start"; exit 1; }
 log "run https://github.com/$GH_REPO/actions/runs/$GH_RUN"
 gh run watch $GH_RUN -R $GH_REPO --exit-status --interval 30 > $RUN/ci.log 2>&1 || { tail -20 $RUN/ci.log; log "CI run failed"; exit 1; }
+fi
 gh run download $GH_RUN -R $GH_REPO -n ios-archive-$BUILD -D $RUN
 ditto -x -k $RUN/KanbanCodeMobile.xcarchive.zip $RUN
 APP=$RUN/Payload/KanbanCodeMobile.app

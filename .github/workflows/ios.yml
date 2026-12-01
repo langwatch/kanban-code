@@ -80,7 +80,8 @@ jobs:
         # simctl and XCTest cannot fold the Duo; hinge (pinned) posts the
         # HID event of Xcode's Device Hub hinge slider and waits until the
         # simulator reports the angle. DuoLayoutTests writes `fold` or
-        # `unfold` into KC_FOLD_DIR and waits for `folded` or `unfolded`.
+        # `unfold` into KC_FOLD_DIR and waits for `folded` or `unfolded`. A
+        # request stays until hinge has done it, so a failed try is repeated.
         run: |
           git clone -q https://github.com/artemnovichkov/hinge.git $RUNNER_TEMP/hinge
           git -C $RUNNER_TEMP/hinge checkout -q 06cb720276281da7f1aadd3874acb0d0ae5eb2b5
@@ -89,9 +90,9 @@ jobs:
           F=$RUNNER_TEMP/fold; mkdir -p $F
           echo "TEST_RUNNER_KC_FOLD_DIR=$F" >> $GITHUB_ENV
           nohup bash -c "while true; do
-            if [ -f $F/fold ]; then rm $F/fold; $H close && sleep 3 && $H posture && touch $F/folded; fi
-            if [ -f $F/unfold ]; then rm $F/unfold; $H open && sleep 3 && $H posture && touch $F/unfolded; fi
-            if [ -f $F/half ]; then rm $F/half; $H half && sleep 3 && $H posture && touch $F/halved; fi
+            if [ -f $F/fold ]; then $H close && sleep 3 && $H posture && rm $F/fold && touch $F/folded; fi
+            if [ -f $F/unfold ]; then $H open && sleep 3 && $H posture && rm $F/unfold && touch $F/unfolded; fi
+            if [ -f $F/half ]; then $H half && sleep 3 && $H posture && rm $F/half && touch $F/halved; fi
             sleep 1; done" > $RUNNER_TEMP/fold.log 2>&1 &
 
       - name: Duo UI test
