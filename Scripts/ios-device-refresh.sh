@@ -4,13 +4,20 @@
 # (FREE_RENEW_DAYS for a free team's 7-day profile), or when the iOS sources
 # changed since the last install.
 # Run by the LaunchAgent from `make ios-autoinstall`, or by hand with --force
-# (which also launches the app).
+# (which also launches the app) or --build-only (builds and signs, installs
+# nothing).
 #
 # Team: KC_IOS_TEAM, else a paid team Xcode is signed in to, else a free
 # personal team. A free team signs io.kanbancode.mobile.dev, since the App ID
 # io.kanbancode.mobile belongs to the paid team; KC_IOS_BUNDLE_ID_SUFFIX
 # overrides the suffix. Both can be set in ~/.kanban-code/ios-device/config,
 # which is sourced, so the LaunchAgent reads them too.
+#
+# Signed out of Xcode: KC_IOS_ASC_KV=<vault prefix> (laze/prod) signs with the
+# paid team through the App Store Connect API key kept in kv under that prefix
+# (ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID). It registers the iPhone and makes
+# the profile. The app then is io.kanbancode.mobile, which does not share data
+# with a personal team's io.kanbancode.mobile.dev: pair it again.
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,7 +28,9 @@ LOG="$HOME/.kanban-code/logs/ios-device-refresh.log"
 DERIVED="$REPO/.build/ios-device"
 APP="$DERIVED/Build/Products/Debug-iphoneos/KanbanCodeMobile.app"
 FORCE=0
+BUILD_ONLY=0
 [ "${1:-}" = "--force" ] && FORCE=1
+[ "${1:-}" = "--build-only" ] && { FORCE=1; BUILD_ONLY=1; }
 
 mkdir -p "$STATE_DIR" "$(dirname "$LOG")"
 # shellcheck source=/dev/null
@@ -66,8 +75,13 @@ EOF
 # signed in to, a paid one first.
 TEAM=${KC_IOS_TEAM:-}
 FREE=0
+API_KEY=0
+defaults export com.apple.dt.Xcode "$TMP/xcode.plist" 2>/dev/null
+if [ -n "${KC_IOS_ASC_KV:-}" ] && ! plutil -extract IDEProvisioningTeamByIdentifier json -o - "$TMP/xcode.plist" 2>/dev/null | grep -q teamID; then
+  API_KEY=1
+  TEAM=${TEAM:-XC2B8QXW6P}
+fi
 if [ -z "$TEAM" ]; then
-  defaults export com.apple.dt.Xcode "$TMP/xcode.plist" 2>/dev/null
   read -r TEAM FREE < <(python3 - "$TMP/xcode.plist" <<'EOF'
 import plistlib, sys
 try:
@@ -127,6 +141,40 @@ EOF
   [ "$FREE" = 1 ] && RENEW_DAYS=$FREE_RENEW_DAYS
 fi
 
+# The API key's files live in TMP, which is removed on exit. A vault that asks
+# for approval is waited on for four minutes, so a build that a profile on disk
+# already covers for longer than RENEW_DAYS does not ask.
+AUTH=()
+profile_on_disk() { # udid
+  local profile
+  for profile in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision; do
+    security cms -D -i "$profile" 2>/dev/null | python3 -c '
+import datetime as dt, plistlib, sys
+p = plistlib.loads(sys.stdin.buffer.read())
+left = p["ExpirationDate"] - dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+ok = p["Entitlements"]["application-identifier"] == sys.argv[1] and sys.argv[2] in p.get("ProvisionedDevices", []) \
+    and left > dt.timedelta(days=int(sys.argv[3]))
+sys.exit(0 if ok else 1)' "$TEAM.$BUNDLE_ID" "$1" "$RENEW_DAYS" 2>/dev/null && return 0
+  done
+  return 1
+}
+api_key_auth() {
+  [ $API_KEY = 1 ] || return 0
+  profile_on_disk "$UDID" && return 0
+  local kv k=$KC_IOS_ASC_KV
+  kv=$(PATH="$HOME/.local/bin:$PATH" command -v kv) || return 1
+  perl -e 'alarm 240; exec @ARGV' "$kv" run "$k/ASC_KEY_P8" "$k/ASC_KEY_ID" "$k/ASC_ISSUER_ID" \
+    --reason "Renew the Kanban Code app on the iPhone" -- python3 -c '
+import os, sys
+get = lambda n: os.environ.get(sys.argv[2] + "/" + n) or os.environ[n]
+for name in ("ASC_KEY_P8", "ASC_KEY_ID", "ASC_ISSUER_ID"):
+    fd = os.open(os.path.join(sys.argv[1], name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.write(fd, get(name).encode()); os.close(fd)
+' "$TMP" "$k" >>"$LOG" 2>&1 || return 1
+  AUTH=(-authenticationKeyPath "$TMP/ASC_KEY_P8" -authenticationKeyID "$(cat "$TMP/ASC_KEY_ID")"
+    -authenticationKeyIssuerID "$(cat "$TMP/ASC_ISSUER_ID")")
+}
+
 SOURCES=$(git -C "$REPO" log -1 --format=%H -- Apps/iOS Sources/KanbanCodeRemoteKit LocalPackages/SwiftTerm Package.swift Package.resolved)
 
 built=0
@@ -166,16 +214,22 @@ EOF
     continue
   fi
   # A build that failed with the same inputs is tried again after six hours.
-  ATTEMPT="$TEAM $BUNDLE_ID $SOURCES $SIGNED_IN"
+  ATTEMPT="$TEAM $BUNDLE_ID $SOURCES $SIGNED_IN $API_KEY"
   if [ $FORCE = 0 ] && [ "$(cat "$STATE_DIR/last-failure" 2>/dev/null)" = "$ATTEMPT" ] \
     && [ -n "$(find "$STATE_DIR/last-failure" -mmin -360 2>/dev/null)" ]; then continue; fi
 
   log "$UDID: reinstalling $BUNDLE_ID with team $TEAM ($reason)"
   if [ $built = 0 ]; then
+    if ! api_key_auth; then
+      log "$UDID: no App Store Connect API key from kv ($KC_IOS_ASC_KV); the installed app is left as is"
+      printf '%s' "$ATTEMPT" >"$STATE_DIR/last-failure"
+      notify_problem "Could not rebuild the app: no App Store Connect API key from kv"
+      exit 1
+    fi
     (cd "$REPO/Apps/iOS" && xcodegen generate --quiet) >>"$LOG" 2>&1
     if ! COMPILATION_CACHE_ENABLE_CACHING=NO xcodebuild -project "$REPO/Apps/iOS/KanbanCodeMobile.xcodeproj" \
         -scheme KanbanCodeMobile -destination "platform=iOS,id=$UDID" -derivedDataPath "$DERIVED" \
-        -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+        -allowProvisioningUpdates -allowProvisioningDeviceRegistration ${AUTH[@]+"${AUTH[@]}"} \
         DEVELOPMENT_TEAM="$TEAM" KC_BUNDLE_ID_SUFFIX="$SUFFIX" COMPILATION_CACHE_ENABLE_CACHING=NO \
         build >"$TMP/build.log" 2>&1; then
       grep -E 'error' "$TMP/build.log" | grep -v DVTDevice | head -5 >>"$LOG"
@@ -186,6 +240,10 @@ EOF
     fi
     built=1
     /bin/rm -f "$STATE_DIR/last-failure"
+  fi
+  if [ $BUILD_ONLY = 1 ]; then
+    log "$UDID: built $BUNDLE_ID, profile ends $(security cms -D -i "$APP/embedded.mobileprovision" 2>/dev/null | plutil -extract ExpirationDate raw -); not installed (--build-only)"
+    continue
   fi
   if ! xcrun devicectl device install app --device "$UDID" --timeout 240 "$APP" >>"$LOG" 2>&1; then
     log "$UDID: install failed"
