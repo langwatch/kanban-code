@@ -1,8 +1,10 @@
 // P8=<key> ASC_KEY_ID=.. ASC_ISSUER_ID=.. node ensure-app.mjs <out dir>
 // Gets Kanban Code iOS ready on App Store Connect and the developer portal:
-// - the App ID io.kanbancode.mobile, with the Push Notifications capability;
+// - the App ID io.kanbancode.mobile, with the Push Notifications capability
+//   (Time Sensitive Notifications is ticked in the developer portal, the API
+//   has no capability type for it);
 // - an ACTIVE App Store profile on the team's distribution certificate whose
-//   entitlements carry aps-environment, written to <out dir>/app.mobileprovision;
+//   entitlements carry both, written to <out dir>/app.mobileprovision;
 // - the app record (the API cannot create one: it must exist already);
 // - the internal TestFlight group "Team" that gets every build.
 // Prints `APP_ID=<id>` for the caller. Exits 2 when Apple refuses the
@@ -66,7 +68,7 @@ async function provisioning() {
   const profiles = await all(`/v1/bundleIds/${bundleId.id}/profiles?limit=200`);
   let profile = profiles.data
     .filter((p) => p.attributes.profileType === "IOS_APP_STORE" && p.attributes.profileState === "ACTIVE")
-    .filter((p) => entitlementsOf(p.attributes.profileContent).includes("aps-environment"))
+    .filter((p) => ["aps-environment", "usernotifications.time-sensitive"].every((k) => entitlementsOf(p.attributes.profileContent).includes(k)))
     .toSorted((a, b) => b.attributes.expirationDate.localeCompare(a.attributes.expirationDate))[0];
   if (!profile) {
     const taken = new Set(profiles.data.map((p) => p.attributes.name));

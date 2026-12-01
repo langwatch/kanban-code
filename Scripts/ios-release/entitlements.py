@@ -25,9 +25,6 @@ if "beta-reports-active" in granted:
 for key, value in wanted.items():
     if key in granted:
         out[key] = granted[key]
-    elif key == "com.apple.developer.usernotifications.time-sensitive":
-        # Needs no profile grant: Xcode signs it in as the source has it.
-        out[key] = value
     else:
         print(f"entitlements: the profile does not grant {key}, left out", file=sys.stderr)
 with open(out_path, "wb") as f:
