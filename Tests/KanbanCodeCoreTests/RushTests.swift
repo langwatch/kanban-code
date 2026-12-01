@@ -239,6 +239,43 @@ struct RushTests {
         #expect(BoardStore.rushQueues(in: sessions) == ["rush-0a1b2c3d": ["later", "and this"]])
     }
 
+    @Test("A listing that fails keeps the last sessions instead of ending them")
+    func failedListKeepsLast() async throws {
+        let fake = try FakeRush()
+        defer { fake.cleanup() }
+        let working = try String(contentsOfFile: fake.path, encoding: .utf8)
+        let broken = "#!/bin/sh\necho 'too slow' >&2; exit 1\n"
+        func answer(_ script: String) throws {
+            try script.write(toFile: fake.path, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        }
+        let transport = FakeTmuxTransport()
+        let list = ["list-sessions", "-F", "#{session_name}\(TmuxAdapter.listSeparator)#{session_path}\(TmuxAdapter.listSeparator)#{session_attached}"]
+        func tmux(_ exit: Int32, _ out: String, _ err: String) {
+            transport.script(list, ShellCommand.Result(exitCode: exit, stdout: out, stderr: err))
+        }
+        let sep = TmuxAdapter.listSeparator
+        let router = RoutingTmuxAdapter(local: TmuxAdapter(transport: transport), rush: fake.adapter())
+
+        // Before rush ever answered, what runs is unknown.
+        tmux(0, "claude-1\(sep)/repo\(sep)0", "")
+        try answer(broken)
+        await #expect(throws: (any Error).self) { try await router.listSessions() }
+
+        try answer(working)
+        let names = Set(try await router.listSessions().map(\.name))
+        #expect(names == ["claude-1", "rush-0a1b2c3d", "agtop-5133e9c0"])
+
+        try answer(broken)
+        tmux(1, "", "lost server")
+        #expect(Set(try await router.listSessions().map(\.name)) == names)
+
+        // No tmux server and an empty rush list are real answers.
+        try answer("#!/bin/sh\necho '[]'\n")
+        tmux(1, "", "no server running on /tmp/tmux-501/default")
+        #expect(try await router.listSessions().isEmpty)
+    }
+
     @Test("A queued message is sent now or removed by its place and text")
     func queueCommands() async throws {
         let fake = try FakeRush()

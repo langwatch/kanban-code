@@ -422,7 +422,7 @@ public final class RushCliAdapter: @unchecked Sendable {
 
     /// Every host rush knows, stopped ones included.
     public func list() async throws -> [RushSessionInfo] {
-        let out = try await run(["session", "list", "--json"], timeout: 15)
+        let out = try await run(["session", "list", "--json"], timeout: 45)
         let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed == "null" { return [] }
         return try JSONDecoder().decode([RushSessionInfo].self, from: Data(trimmed.utf8))

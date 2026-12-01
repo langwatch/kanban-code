@@ -12,6 +12,10 @@ public final class RoutingTmuxAdapter: TmuxManagerPort, @unchecked Sendable {
     public let local: TmuxAdapter
     public let registry: RemoteSessionRegistry
     public let rush: RushCliAdapter
+    /// The last list each source answered with, for the passes it can't:
+    /// a listing that times out on a loaded machine says nothing about
+    /// whether its sessions still run.
+    private let lastLists = LastSessionLists()
 
     public init(
         local: TmuxAdapter = TmuxAdapter(),
@@ -58,11 +62,15 @@ public final class RoutingTmuxAdapter: TmuxManagerPort, @unchecked Sendable {
     /// Local sessions, open rush hosts (running, or asleep between
     /// turns), plus the sessions of every registered machine. A connected
     /// machine is listed live; the others keep their last list.
+    ///
+    /// A source that fails keeps its last list too, so a slow machine never
+    /// makes running sessions look ended. Throws when a source fails before
+    /// it ever answered: the list would miss its sessions.
     public func listSessions() async throws -> [TmuxSession] {
-        var result = try await local.listSessions()
-        if rush.isAvailable, let hosts = try? await rush.list() {
-            for host in hosts where host.isOpen {
-                result.append(TmuxSession(name: RushSessionName.name(for: host), path: host.cwd, rushQueue: host.queue, rushNeeds: host.blockedOn, rushLimit: host.usageLimit()))
+        var result = try await lastLists.read("tmux") { try await self.local.listSessions() }
+        if rush.isAvailable {
+            result += try await lastLists.read("rush") {
+                try await self.rush.list().filter(\.isOpen).map(Self.session(of:))
             }
         }
         var seen = Set(result.map(\.name))
@@ -72,12 +80,13 @@ public final class RoutingTmuxAdapter: TmuxManagerPort, @unchecked Sendable {
                var live = try? await remote.listSessions() {
                 // Only the hosts this master started there: another master
                 // on the same machine runs its own.
-                if let remoteRush = registry.rush(for: machine), let hosts = try? await remoteRush.list() {
+                if let remoteRush = registry.rush(for: machine) {
                     let ours = registry.sessionNames(on: machine)
-                    for host in hosts where host.isOpen {
-                        let name = RushSessionName.name(for: host)
-                        if ours.contains(name) {
-                            live.append(TmuxSession(name: name, path: host.cwd, rushQueue: host.queue, rushNeeds: host.blockedOn, rushLimit: host.usageLimit()))
+                    if let hosts = try? await remoteRush.list() {
+                        live += hosts.filter(\.isOpen).map(Self.session(of:)).filter { ours.contains($0.name) }
+                    } else {
+                        live += registry.knownSessions(on: machine).filter {
+                            RushSessionName.isRush($0.name) && ours.contains($0.name)
                         }
                     }
                 }
@@ -92,6 +101,10 @@ public final class RoutingTmuxAdapter: TmuxManagerPort, @unchecked Sendable {
             }
         }
         return result
+    }
+
+    private static func session(of host: RushSessionInfo) -> TmuxSession {
+        TmuxSession(name: RushSessionName.name(for: host), path: host.cwd, rushQueue: host.queue, rushNeeds: host.blockedOn, rushLimit: host.usageLimit())
     }
 
     public func createSession(name: String, path: String, command: String?) async throws {
@@ -207,5 +220,23 @@ public struct RemoteMachineUnavailable: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         "Machine \(machineName) is \(state.label.lowercased())"
+    }
+}
+
+/// The last session list of each source, by source name.
+private final class LastSessionLists: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lists: [String: [TmuxSession]] = [:]
+
+    func read(_ source: String, _ list: () async throws -> [TmuxSession]) async throws -> [TmuxSession] {
+        do {
+            let fresh = try await list()
+            lock.withLock { lists[source] = fresh }
+            return fresh
+        } catch {
+            guard let last = lock.withLock({ lists[source] }) else { throw error }
+            KanbanCodeLog.warn("sessions", "\(source) could not list its sessions, keeping the last \(last.count): \(error.localizedDescription)")
+            return last
+        }
     }
 }

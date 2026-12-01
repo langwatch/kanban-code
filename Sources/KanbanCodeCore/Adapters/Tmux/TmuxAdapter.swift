@@ -42,8 +42,13 @@ public final class TmuxAdapter: TmuxManagerPort, @unchecked Sendable {
         let separator = Self.listSeparator
         let result = try await runTmux(["list-sessions", "-F", "#{session_name}\(separator)#{session_path}\(separator)#{session_attached}"])
 
-        // tmux returns exit code 1 with "no server running" when there are no sessions
-        guard result.succeeded, !result.stdout.isEmpty else { return [] }
+        // tmux exits 1 when its server is not running, which means there are
+        // no sessions. Any other failure says nothing about them.
+        guard result.succeeded else {
+            if Self.meansNoServer(result.stderr) { return [] }
+            throw TmuxListFailed(message: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        guard !result.stdout.isEmpty else { return [] }
 
         return result.stdout.components(separatedBy: "\n").compactMap { line -> TmuxSession? in
             let parts = line.components(separatedBy: separator)
@@ -54,6 +59,12 @@ public final class TmuxAdapter: TmuxManagerPort, @unchecked Sendable {
                 attached: parts[2] == "1"
             )
         }
+    }
+
+    static func meansNoServer(_ stderr: String) -> Bool {
+        stderr.contains("no server running") || stderr.contains("no sessions")
+            || (stderr.contains("error connecting to")
+                && (stderr.contains("No such file or directory") || stderr.contains("Connection refused")))
     }
 
     public func createSession(name: String, path: String, command: String?) async throws {
@@ -351,4 +362,11 @@ public enum TmuxError: Error, LocalizedError {
         case .promptNotSubmitted(let sessionName): "The prompt stayed in the composer of '\(sessionName)' after repeated Enter presses"
         }
     }
+}
+
+/// tmux could not list its sessions, so whether any is running is unknown.
+public struct TmuxListFailed: Error, LocalizedError {
+    public let message: String
+    public init(message: String) { self.message = message }
+    public var errorDescription: String? { "tmux could not list its sessions: \(message)" }
 }

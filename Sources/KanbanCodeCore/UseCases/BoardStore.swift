@@ -3830,9 +3830,12 @@ public final class BoardStore: @unchecked Sendable {
 
             // Scan tmux sessions
             let t2 = ContinuousClock.now
-            let tmuxSessions = (try? await tmuxAdapter?.listSessions()) ?? []
-            KanbanCodeLog.info("reconcile", "tmux: \(t2.duration(to: .now)) (\(tmuxSessions.count) sessions)")
-            if tmuxAdapter != nil {
+            // A failed listing is not an empty one: without a scan, what runs
+            // stays as it was known.
+            let scanned = try? await tmuxAdapter?.listSessions()
+            let tmuxSessions = scanned ?? []
+            KanbanCodeLog.info("reconcile", "tmux: \(t2.duration(to: .now)) (\(scanned.map { "\($0.count) sessions" } ?? "not scanned"))")
+            if scanned != nil {
                 dispatch(.rushQueuesScanned(Self.rushQueues(in: tmuxSessions)))
                 dispatch(.rushNeedsScanned(Self.rushNeeds(in: tmuxSessions)))
                 dispatch(.rushLimitsScanned(Self.rushLimits(in: tmuxSessions)))
@@ -3864,7 +3867,7 @@ public final class BoardStore: @unchecked Sendable {
             let snapshot = CardReconciler.DiscoverySnapshot(
                 sessions: sessions,
                 tmuxSessions: tmuxSessions,
-                didScanTmux: tmuxAdapter != nil,
+                didScanTmux: scanned != nil,
                 worktrees: worktreesByRepo,
                 pullRequests: pullRequests,
                 connectedRemoteMachines: connectedMachines,
@@ -3934,7 +3937,7 @@ public final class BoardStore: @unchecked Sendable {
                 links: mergedLinks,
                 sessions: sessions,
                 activityMap: activityMap,
-                tmuxSessions: Set(tmuxSessions.map(\.name)),
+                tmuxSessions: scanned.map { Set($0.map(\.name)) } ?? state.tmuxSessions,
                 configuredProjects: configuredProjects,
                 excludedPaths: excludedPaths,
                 discoveredProjectPaths: discoveredProjectPaths,
