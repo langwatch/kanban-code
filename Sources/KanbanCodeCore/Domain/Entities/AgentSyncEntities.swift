@@ -30,6 +30,12 @@ public struct SyncEntry: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var excludes: [String]
     /// json: the top-level keys kept the same on every machine.
     public var keys: [String]
+    /// mirror: names of managed blocks each machine keeps its own, on top of
+    /// `SyncConfig.machineLocalBlocks`. A block runs from a line holding
+    /// `>>> <name> begin >>>` to one holding `<<< <name> end <<<`; it is left
+    /// out of what travels and what is hashed, and a file taken from a peer
+    /// keeps this machine's copy of it.
+    public var localBlocks: [String]
     /// The path on a machine that keeps it somewhere else, by machine name
     /// (any case) or id, e.g. `["box": "~/.config/other/config.json"]`.
     /// A machine not named here uses `path`.
@@ -47,6 +53,7 @@ public struct SyncEntry: Codable, Sendable, Equatable, Identifiable, Hashable {
         path: String,
         excludes: [String] = [],
         keys: [String] = [],
+        localBlocks: [String] = [],
         paths: [String: String] = [:],
         remoteURL: String? = nil,
         home: String? = nil,
@@ -57,6 +64,7 @@ public struct SyncEntry: Codable, Sendable, Equatable, Identifiable, Hashable {
         self.path = path
         self.excludes = excludes
         self.keys = keys
+        self.localBlocks = localBlocks
         self.paths = paths
         self.remoteURL = remoteURL
         self.home = home
@@ -65,11 +73,17 @@ public struct SyncEntry: Codable, Sendable, Equatable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, mode, path, excludes, keys, paths, remoteURL, home, ssh, enabled
+        case id, mode, path, excludes, keys, localBlocks, paths, remoteURL, home, ssh, enabled
     }
 
     /// Whether the entry copies files between machines (whole, or their named keys).
     public var copiesFiles: Bool { mode == .mirror || mode == .json }
+
+    /// The managed blocks a mirror leaves to each machine: the entry's own
+    /// and the ones every mirror keeps local.
+    public var machineLocalBlocks: [String] {
+        mode == .mirror ? SyncConfig.machineLocalBlocks + localBlocks.filter { !SyncConfig.machineLocalBlocks.contains($0) } : []
+    }
 
     /// The entry's path on `machine`.
     public func path(on machine: MachineIdentity) -> String {
@@ -84,6 +98,7 @@ public struct SyncEntry: Codable, Sendable, Equatable, Identifiable, Hashable {
         path = try c.decode(String.self, forKey: .path)
         excludes = (try? c.decodeIfPresent([String].self, forKey: .excludes)) ?? []
         keys = (try? c.decodeIfPresent([String].self, forKey: .keys)) ?? []
+        localBlocks = (try? c.decodeIfPresent([String].self, forKey: .localBlocks)) ?? []
         paths = (try? c.decodeIfPresent([String: String].self, forKey: .paths)) ?? [:]
         remoteURL = try? c.decodeIfPresent(String.self, forKey: .remoteURL)
         home = try? c.decodeIfPresent(String.self, forKey: .home)
@@ -98,6 +113,7 @@ public struct SyncEntry: Codable, Sendable, Equatable, Identifiable, Hashable {
         try c.encode(path, forKey: .path)
         if !excludes.isEmpty { try c.encode(excludes, forKey: .excludes) }
         if !keys.isEmpty { try c.encode(keys, forKey: .keys) }
+        if !localBlocks.isEmpty { try c.encode(localBlocks, forKey: .localBlocks) }
         if !paths.isEmpty { try c.encode(paths, forKey: .paths) }
         try c.encodeIfPresent(remoteURL, forKey: .remoteURL)
         try c.encodeIfPresent(home, forKey: .home)
@@ -125,6 +141,12 @@ public struct SyncConfig: Codable, Sendable, Equatable {
         "*.bak*", "*.tmp", "settings.local.json", ".credentials.json", ".trash/", "*.log",
         "*.sync-prev", ".DS_Store",
     ]
+
+    /// Managed blocks that hold paths of one machine's programs, kept local
+    /// in every mirror. The LangWatch CLI writes codex's `notify` command
+    /// with the absolute path of its node and binary, which differ between
+    /// a Mac (nvm) and Linux (/usr/bin).
+    public static let machineLocalBlocks = ["langwatch codex notify"]
 
     /// Exclude patterns, relative to a mirror at `entryPath` (`~/...`), for
     /// the login files the login sync owns. A mirror never carries them,

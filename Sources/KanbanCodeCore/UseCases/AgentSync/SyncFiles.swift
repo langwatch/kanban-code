@@ -134,12 +134,17 @@ public struct SyncScanner: Sendable {
     /// version of its own, named by the key, so the newest value of every
     /// key wins on its own.
     public var jsonKeys: [String]?
+    /// Managed blocks (`SyncLocalBlocks`) left out of what travels and what
+    /// is hashed, so each machine keeps its own.
+    public var localBlocks: [String]
 
-    public init(home: String, machineId: String, rewriteHome: Bool = true, jsonKeys: [String]? = nil) {
+    public init(home: String, machineId: String, rewriteHome: Bool = true, jsonKeys: [String]? = nil,
+                localBlocks: [String] = []) {
         self.home = home
         self.machineId = machineId
         self.rewriteHome = rewriteHome
         self.jsonKeys = jsonKeys
+        self.localBlocks = localBlocks
     }
 
     /// One file or symlink found on disk.
@@ -286,7 +291,8 @@ public struct SyncScanner: Sendable {
     }
 
     private func travelling(_ path: String) -> Data? {
-        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        guard var data = FileManager.default.contents(atPath: path) else { return nil }
+        if !localBlocks.isEmpty { data = SyncLocalBlocks.strip(data, names: localBlocks) }
         return rewriteHome ? SyncHome.normalize(data, home: home) : data
     }
 
@@ -427,11 +433,15 @@ public struct SyncApplier: Sendable {
     /// A `json` entry: `rel` names one of these top-level keys, and only
     /// that key of the file is written.
     public var jsonKeys: [String]?
+    /// Managed blocks (`SyncLocalBlocks`) a written file keeps from this
+    /// machine's copy instead of taking the peer's.
+    public var localBlocks: [String]
 
-    public init(home: String, rewriteHome: Bool = true, jsonKeys: [String]? = nil) {
+    public init(home: String, rewriteHome: Bool = true, jsonKeys: [String]? = nil, localBlocks: [String] = []) {
         self.home = home
         self.rewriteHome = rewriteHome
         self.jsonKeys = jsonKeys
+        self.localBlocks = localBlocks
     }
 
     static func path(root: String, rel: String) -> String {
@@ -470,7 +480,11 @@ public struct SyncApplier: Sendable {
             guard let content else { throw SyncApplyError.failed("no content for \(path)") }
             let hash = SyncHash.file(content, executable: remote.mode & 0o111 != 0)
             guard hash == remote.hash else { throw SyncApplyError.hashMismatch(path) }
-            let local = rewriteHome ? SyncHome.localize(content, home: home) : content
+            var local = rewriteHome ? SyncHome.localize(content, home: home) : content
+            if !localBlocks.isEmpty {
+                let current = existing?.kind == .file ? fm.contents(atPath: path) : nil
+                local = SyncLocalBlocks.restore(into: local, from: current, names: localBlocks)
+            }
             let tmp = parent + "/.\((path as NSString).lastPathComponent).sync-tmp-\(getpid())"
             guard fm.createFile(atPath: tmp, contents: local, attributes: [.posixPermissions: remote.mode]) else {
                 throw SyncApplyError.failed("cannot write \(tmp)")

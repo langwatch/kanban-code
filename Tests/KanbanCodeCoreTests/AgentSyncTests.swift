@@ -31,6 +31,7 @@ private struct Side {
     var root: String
     var manifest: [String: SyncItem] = [:]
     var excludes = SyncExcludes(SyncConfig.defaultExcludes)
+    var localBlocks: [String] = []
 
     init(home: String, machine: String, entry: String = ".claude") {
         self.home = home
@@ -38,7 +39,7 @@ private struct Side {
         self.root = home + "/" + entry
     }
 
-    var scanner: SyncScanner { SyncScanner(home: home, machineId: machine) }
+    var scanner: SyncScanner { SyncScanner(home: home, machineId: machine, localBlocks: localBlocks) }
 
     mutating func scan(now: Double = Date().timeIntervalSince1970) {
         manifest = scanner.scan(root: root, excludes: excludes, previous: manifest, now: now)
@@ -49,7 +50,7 @@ private struct Side {
     mutating func pull(from other: Side) throws -> [SyncAction] {
         scan()
         let actions = SyncPlanner.plan(local: manifest, remote: other.manifest)
-        let applier = SyncApplier(home: home)
+        let applier = SyncApplier(home: home, localBlocks: localBlocks)
         for action in actions {
             switch action {
             case .adopt(let path, _):
@@ -285,6 +286,95 @@ struct SyncMirrorTests {
 }
 
 // MARK: - One-way follow
+
+@Suite("Agent sync: machine-local managed blocks")
+struct SyncLocalBlockTests {
+    static func notify(_ bin: String) -> String {
+        """
+        # >>> langwatch codex notify begin >>>
+        # Managed by 'langwatch'.
+        notify = ["\(bin)/node", "\(bin)/langwatch", "ingest", "codex", "--notify"]
+        # <<< langwatch codex notify end <<<
+        """
+    }
+
+    fileprivate func sides() -> (Side, Side) {
+        var a = Side(home: tempDir(), machine: "A", entry: ".codex"), b = Side(home: tempDir(), machine: "B", entry: ".codex")
+        a.localBlocks = SyncConfig.machineLocalBlocks
+        b.localBlocks = SyncConfig.machineLocalBlocks
+        return (a, b)
+    }
+
+    @Test func incomingFileKeepsTheLocalBlock() throws {
+        var (a, b) = sides()
+        write(a.root + "/config.toml", Self.notify("/usr/bin") + "\nmodel = \"x\"\n", mtime: 1000)
+        write(b.root + "/config.toml", Self.notify("/Users/me/.nvm/bin") + "\nmodel = \"old\"\n", mtime: 500)
+        a.scan()
+        try b.pull(from: a)
+        #expect(read(b.root + "/config.toml") == Self.notify("/Users/me/.nvm/bin") + "\nmodel = \"x\"\n")
+        #expect(try changes(a.pull(from: b)).isEmpty)
+        #expect(read(a.root + "/config.toml") == Self.notify("/usr/bin") + "\nmodel = \"x\"\n")
+    }
+
+    @Test func changeOnlyInsideTheBlockIsNotAChange() throws {
+        var (a, b) = sides()
+        write(a.root + "/config.toml", Self.notify("/usr/bin") + "\nmodel = \"x\"\n", mtime: 1000)
+        write(b.root + "/config.toml", Self.notify("/opt/bin") + "\nmodel = \"x\"\n", mtime: 2000)
+        a.scan()
+        b.scan()
+        #expect(a.manifest["config.toml"]?.hash == b.manifest["config.toml"]?.hash)
+        let hash = b.manifest["config.toml"]?.hash
+        write(b.root + "/config.toml", Self.notify("/Users/me/.nvm/v24/bin") + "\nmodel = \"x\"\n", mtime: 3000)
+        b.scan()
+        #expect(b.manifest["config.toml"]?.hash == hash)
+        #expect(try changes(a.pull(from: b)).isEmpty)
+        #expect(read(a.root + "/config.toml") == Self.notify("/usr/bin") + "\nmodel = \"x\"\n")
+    }
+
+    @Test func changeOutsideTheBlockStillSyncs() throws {
+        var (a, b) = sides()
+        write(a.root + "/config.toml", Self.notify("/usr/bin") + "\nmodel = \"x\"\n", mtime: 1000)
+        a.scan()
+        try b.pull(from: a)
+        write(b.root + "/config.toml", Self.notify("/opt/bin") + "\nmodel = \"y\"\n", mtime: 5000)
+        b.scan()
+        let actions = try changes(a.pull(from: b))
+        #expect(actions.count == 1)
+        #expect(read(a.root + "/config.toml") == Self.notify("/usr/bin") + "\nmodel = \"y\"\n")
+    }
+
+    @Test func machineWithoutTheBlockGetsNone() throws {
+        var (a, b) = sides()
+        write(a.root + "/config.toml", Self.notify("/usr/bin") + "\nmodel = \"x\"\n", mtime: 1000)
+        a.scan()
+        try b.pull(from: a)
+        #expect(read(b.root + "/config.toml") == "model = \"x\"\n")
+    }
+
+    @Test func noBlockOnEitherSideTravelsAsBefore() throws {
+        var (a, b) = sides()
+        let text = "# >>> langwatch otel begin >>>\n[otel]\n# <<< langwatch otel end <<<\nmodel = \"x\"\n"
+        write(a.root + "/config.toml", text, mtime: 1000)
+        write(b.root + "/config.toml", "model = \"old\"\n", mtime: 500)
+        a.scan()
+        try b.pull(from: a)
+        #expect(read(b.root + "/config.toml") == text)
+        let plain = SyncScanner(home: a.home, machineId: "A")
+        #expect(plain.scan(root: a.root, excludes: a.excludes, previous: [:])["config.toml"]?.hash
+                == a.manifest["config.toml"]?.hash)
+    }
+
+    @Test func olderConfigWithoutLocalBlocksDecodes() throws {
+        let json = #"{"mode":"mirror","path":"~/.codex/config.toml"}"#
+        let entry = try JSONDecoder().decode(SyncEntry.self, from: Data(json.utf8))
+        #expect(entry.localBlocks.isEmpty)
+        #expect(entry.machineLocalBlocks == SyncConfig.machineLocalBlocks)
+        var custom = entry
+        custom.localBlocks = ["my tool"]
+        let back = try JSONDecoder().decode(SyncEntry.self, from: JSONEncoder().encode(custom))
+        #expect(back.localBlocks == ["my tool"])
+    }
+}
 
 @Suite("Agent sync: follower copy of a home")
 struct SyncFollowTests {

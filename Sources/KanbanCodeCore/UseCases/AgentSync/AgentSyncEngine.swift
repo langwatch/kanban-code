@@ -295,7 +295,7 @@ public actor AgentSyncEngine {
     /// The scanner of a mirror or `json` entry.
     private func scanner(for entry: SyncEntry) -> SyncScanner {
         SyncScanner(home: home, machineId: identity.id, rewriteHome: entry.copiesFiles,
-                    jsonKeys: entry.mode == .json ? entry.keys : nil)
+                    jsonKeys: entry.mode == .json ? entry.keys : nil, localBlocks: entry.machineLocalBlocks)
     }
 
     static let optmemTop: Set<String> = ["memory", "WAKE.md"]
@@ -433,7 +433,8 @@ public actor AgentSyncEngine {
     /// Runs `actions` against the disk; returns how many changed it and the
     /// first failure.
     private func apply(entry: SyncEntry, actions: [SyncAction], peer: SyncPeer, rewriteHome: Bool) async -> (Int, String?) {
-        let applier = SyncApplier(home: home, rewriteHome: rewriteHome, jsonKeys: entry.mode == .json ? entry.keys : nil)
+        let applier = SyncApplier(home: home, rewriteHome: rewriteHome, jsonKeys: entry.mode == .json ? entry.keys : nil,
+                                  localBlocks: entry.machineLocalBlocks)
         let rootPath = root(entry)
         var applied = 0
         var failure: String?
