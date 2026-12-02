@@ -49,6 +49,8 @@ public final class MasterEngine {
     public var attentionCenter: AttentionCenter?
     /// What the attention scan last saw of each transcript, by path.
     var attentionScanMarks: [String: AttentionScanMark] = [:]
+    /// When rush first listed each session's current permission need.
+    var rushNeedsSeen: [String: RushNeedSighting] = [:]
 
     /// What a card's new local session gets in its environment for the
     /// vault (the card id and a fresh session token); nil without a vault.

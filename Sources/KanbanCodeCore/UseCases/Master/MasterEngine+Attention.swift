@@ -3,6 +3,12 @@ import KanbanCodeRemoteKit
 
 /// Size and modification time of a transcript when the attention scan last
 /// read it, and what it found there.
+/// A permission need rush lists for a session, and when it first did.
+struct RushNeedSighting: Equatable {
+    var need: String
+    var since: Date
+}
+
 struct AttentionScanMark: Equatable {
     var size: UInt64
     var modified: Date
@@ -62,6 +68,7 @@ extension MasterEngine {
             reconcileRushPermission(cardId: candidate.cardId, sessionId: candidate.sessionId)
         }
         attentionScanMarks = attentionScanMarks.filter { seenPaths.contains($0.key) }
+        rushNeedsSeen = rushNeedsSeen.filter { store.state.rushNeeds[$0.key] != nil }
         // A session that ended or a card that left the board waits on nothing.
         for request in store.state.openAttentionRequests where request.kind != .vaultApproval {
             guard request.machineId == nil || request.machineId == store.state.localMachineId else { continue }
@@ -102,8 +109,15 @@ extension MasterEngine {
     func reconcileRushPermission(cardId: String, sessionId: String) {
         guard let session = store.state.links[cardId]?.tmuxLink?.sessionName, RushSessionName.isRush(session) else { return }
         let need = store.state.rushNeeds[session].flatMap(Self.rushPermissionNeed)
-        if let need {
-            raisePermissionRequest(sessionId: sessionId, message: need, at: Date())
+        let now = Date()
+        let sighting = Self.rushNeedSighting(previous: rushNeedsSeen[session], need: need, now: now)
+        rushNeedsSeen[session] = sighting
+        if let need, let sighting {
+            // The permission hook or auto mode answers most prompts within
+            // seconds; only one still waiting after the grace reaches a person.
+            if now.timeIntervalSince(sighting.since) >= Self.rushPermissionGrace {
+                raisePermissionRequest(sessionId: sessionId, message: need, at: now)
+            }
             return
         }
         // The scan behind `rushNeeds` can lag a hook that raised it just now.
@@ -112,6 +126,18 @@ extension MasterEngine {
         where request.sessionId == sessionId && request.kind == .permission && request.createdAt < settled {
             store.dispatch(.attentionResolved(id: request.id, resolution: nil, by: "session"))
         }
+    }
+
+    /// How long rush must keep listing the same permission need before it
+    /// raises a request.
+    nonisolated static let rushPermissionGrace: TimeInterval = 30
+
+    /// The sighting of a session's need after this scan: kept while rush
+    /// lists the same need, restarted when it changes, gone without one.
+    nonisolated static func rushNeedSighting(previous: RushNeedSighting?, need: String?, now: Date) -> RushNeedSighting? {
+        guard let need else { return nil }
+        if let previous, previous.need == need { return previous }
+        return RushNeedSighting(need: need, since: now)
     }
 
     /// A permission prompt for AskUserQuestion or ExitPlanMode (rush asks

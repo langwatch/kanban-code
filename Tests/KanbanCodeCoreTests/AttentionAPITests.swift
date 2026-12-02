@@ -121,6 +121,17 @@ struct AttentionEngineTests {
         #expect(deny.deny && deny.toolUseId == nil)
     }
 
+    @Test("a rush permission need counts from when rush first listed it, and starts over when it changes")
+    func rushNeedSighting() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let first = MasterEngine.rushNeedSighting(previous: nil, need: "Bash ls", now: start)
+        #expect(first == RushNeedSighting(need: "Bash ls", since: start))
+        let later = start.addingTimeInterval(MasterEngine.rushPermissionGrace + 1)
+        #expect(MasterEngine.rushNeedSighting(previous: first, need: "Bash ls", now: later)?.since == start)
+        #expect(MasterEngine.rushNeedSighting(previous: first, need: "Bash rm x", now: later)?.since == later)
+        #expect(MasterEngine.rushNeedSighting(previous: first, need: nil, now: later) == nil)
+    }
+
     @Test("a rush session blocked on a tool call is a permission; questions and plans are not")
     func rushPermissionNeed() throws {
         #expect(MasterEngine.rushPermissionNeed("Bash rm -rf build") == "Bash rm -rf build")
