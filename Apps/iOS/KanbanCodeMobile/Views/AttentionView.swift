@@ -13,6 +13,17 @@ struct AttentionListView: View {
     @State private var freeText: [String: String] = [:]
     /// Requests whose detail page is open.
     @State private var detailPath: [String] = []
+    /// The focused request was scrolled to and, if it is a vault request, opened.
+    @State private var focused = false
+
+    /// Scrolls to the request the sheet was opened for, once it is listed.
+    /// A vault request opens on its details, as the Mac does.
+    private func focus(_ proxy: ScrollViewProxy) {
+        guard !focused, let focusId, let item = fleet.attention.first(where: { $0.id == focusId }) else { return }
+        focused = true
+        proxy.scrollTo(focusId, anchor: .top)
+        if item.request.vault != nil { detailPath = [focusId] }
+    }
 
     var body: some View {
         NavigationStack(path: $detailPath) {
@@ -39,14 +50,10 @@ struct AttentionListView: View {
                             }
                         }
                         .listStyle(.insetGrouped)
-                        .onAppear {
-                            guard let focusId else { return }
-                            proxy.scrollTo(focusId, anchor: .top)
-                            // A vault request opens on its details, as the Mac does.
-                            if fleet.attention.first(where: { $0.id == focusId })?.request.vault != nil {
-                                detailPath = [focusId]
-                            }
-                        }
+                        .onAppear { focus(proxy) }
+                        // Opened from a push while the app was starting: the
+                        // request may arrive after the sheet is up.
+                        .onChange(of: fleet.attention.map(\.id)) { focus(proxy) }
                     }
                 }
             }

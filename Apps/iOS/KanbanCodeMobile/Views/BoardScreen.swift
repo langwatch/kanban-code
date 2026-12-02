@@ -137,11 +137,24 @@ struct BoardScreen: View {
             AttentionListView(fleet: fleet, openCard: { id in path = [.card(id)] }, focusId: attentionFocus)
         }
         .onReceive(NotificationCenter.default.publisher(for: .openAttention)) { note in
+            _ = PushTap.shared.take()
             attentionFocus = note.object as? String
             showAttention = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .openCard)) { note in
+            _ = PushTap.shared.take()
             if let id = note.object as? String { path = [.card(id)] }
+        }
+        .onAppear {
+            switch PushTap.shared.take() {
+            case .attention(let id)?:
+                attentionFocus = id
+                showAttention = true
+            case .card(let id)?:
+                path = [.card(id)]
+            case nil:
+                break
+            }
         }
     }
 

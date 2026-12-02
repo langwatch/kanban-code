@@ -51,13 +51,44 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let payload = PushPayload(response.notification.request.content.userInfo)
-        await MainActor.run {
-            if let card = payload.card {
-                NotificationCenter.default.post(name: .openCard, object: card)
-            } else if let attention = payload.attention {
-                NotificationCenter.default.post(name: .openAttention, object: attention)
-            }
+        await MainActor.run { PushTap.shared.open(payload) }
+    }
+}
+
+/// Where a tapped push leads. A request opens its own sheet, where it is
+/// answered and which links to its card; a push with only a card opens the
+/// card. A tap that launches the app lands before the board is on screen, so
+/// the target waits here until the board takes it.
+@MainActor
+final class PushTap {
+    static let shared = PushTap()
+
+    enum Target: Equatable {
+        case attention(String)
+        case card(String)
+    }
+
+    private(set) var pending: Target?
+
+    static func target(of payload: PushPayload) -> Target? {
+        if let attention = payload.attention { return .attention(attention) }
+        if let card = payload.card { return .card(card) }
+        return nil
+    }
+
+    func open(_ payload: PushPayload) {
+        guard let target = Self.target(of: payload) else { return }
+        pending = target
+        switch target {
+        case .attention(let id): NotificationCenter.default.post(name: .openAttention, object: id)
+        case .card(let id): NotificationCenter.default.post(name: .openCard, object: id)
         }
+    }
+
+    /// The target not yet shown, once.
+    func take() -> Target? {
+        defer { pending = nil }
+        return pending
     }
 }
 
