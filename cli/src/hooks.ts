@@ -135,9 +135,55 @@ function readJson(path: string): Record<string, any> {
   }
 }
 
+/// A command that runs the Kanban hook script, from any kanban home.
+export function isKanbanHookCommand(command: unknown): boolean {
+  return typeof command === "string" && /(^|\/)\.kanban-code\/hook\.sh$/.test(command.trim());
+}
+
+/// Drops repeats of a Kanban Code hook entry: an entry identical to one
+/// earlier in its event (same group or another), and a second call of the
+/// hook script in an event that already calls it. Other tools' entries are
+/// never touched, and a group left empty goes. Returns how many it dropped.
+export function dedupeKanbanHooks(hooks: Record<string, any[]>, hookScriptPath?: string): number {
+  const isHookScript = (command: string) => command === hookScriptPath || isKanbanHookCommand(command);
+  let dropped = 0;
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!Array.isArray(groups)) continue;
+    const seen = new Set<string>();
+    let hookScriptSeen = false;
+    const kept: any[] = [];
+    for (const group of groups) {
+      if (!Array.isArray(group?.hooks)) {
+        kept.push(group);
+        continue;
+      }
+      const entries = group.hooks.filter((h: any) => {
+        const command = typeof h?.command === "string" ? h.command : "";
+        if (!command.includes(".kanban-code/") && !isHookScript(command)) return true;
+        const key = JSON.stringify([group.matcher ?? "", sortedStringifyEntry(h)]);
+        const repeatsScript = isHookScript(command) && hookScriptSeen;
+        if (seen.has(key) || repeatsScript) {
+          dropped++;
+          return false;
+        }
+        seen.add(key);
+        if (isHookScript(command)) hookScriptSeen = true;
+        return true;
+      });
+      if (entries.length > 0 || group.hooks.length === 0) kept.push({ ...group, hooks: entries });
+    }
+    hooks[event] = kept;
+  }
+  return dropped;
+}
+
+function sortedStringifyEntry(entry: any): string {
+  return JSON.stringify(entry, Object.keys(entry ?? {}).sort());
+}
+
 /// Install Claude Code hooks + statusline for headless operation. Idempotent:
-/// the hook command is added to each event only if not already present, and the
-/// statusline is set only if not already ours. Mirrors HookManager.install.
+/// the hook command is added to each event only if no Kanban hook call is
+/// there yet, repeated Kanban entries are dropped, and the statusline is set only if not already ours. Mirrors HookManager.install.
 export function installHooks(opts: InstallHooksOptions = {}): InstallHooksResult {
   const settingsPath = opts.settingsPath ?? claudeSettingsPath();
   const hookScriptPath = opts.hookScriptPath ?? defaultHookScriptPath();
@@ -152,10 +198,13 @@ export function installHooks(opts: InstallHooksOptions = {}): InstallHooksResult
 
   for (const event of HOOK_EVENTS) {
     const groups: any[] = Array.isArray(hooks[event]) ? hooks[event] : [];
-    // Idempotent by exact script path (robust regardless of where the kanban
-    // home lives), preserving any other tools' hooks already registered.
+    // Any call of a Kanban hook script counts, whatever home it names: a
+    // settings file mirrored from another machine, or written under another
+    // kanban home, already calls it, and adding ours next to it would run
+    // the hook twice (and turn into two identical entries once a mirror
+    // rewrites both paths to the same home).
     const present = groups.some((g) =>
-      (g?.hooks ?? []).some((h: any) => h?.command === hookScriptPath)
+      (g?.hooks ?? []).some((h: any) => h?.command === hookScriptPath || isKanbanHookCommand(h?.command))
     );
     if (!present) {
       if (groups.length === 0) {
@@ -166,6 +215,7 @@ export function installHooks(opts: InstallHooksOptions = {}): InstallHooksResult
     }
     hooks[event] = groups;
   }
+  dedupeKanbanHooks(hooks, hookScriptPath);
   root.hooks = hooks;
 
   if (root.statusLine?.command !== statuslinePath) {

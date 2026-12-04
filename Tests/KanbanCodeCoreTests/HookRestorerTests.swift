@@ -52,6 +52,35 @@ struct HookRestorerTests {
         }
     }
 
+    @Test func dropsRepeatedKanbanEntriesAMirrorLeftInOneGroup() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let home = dir + "/.kanban-code", settings = dir + "/.claude/settings.json"
+        try "{}".write(toFile: settings, atomically: true, encoding: .utf8)
+        try HookManager.install(for: .claude, settingsPath: settings, hookScriptPath: home + "/hook.sh")
+        _ = HookRestorer.restoreMissing(for: .claude, settingsPath: settings, kanbanHome: home)
+
+        // Both machines' entries in one group, rewritten to the same home.
+        var root = try read(settings)
+        var hooks = root["hooks"] as! [String: Any]
+        let script: [String: Any] = ["type": "command", "command": home + "/hook.sh"]
+        let other: [String: Any] = ["type": "command", "command": "/u/.siesta/refresh-wake.sh"]
+        hooks["SessionStart"] = [["matcher": "", "hooks": [script, other, script]]]
+        hooks["Stop"] = [["matcher": "", "hooks": [script, script]], ["matcher": "", "hooks": [script]]]
+        root["hooks"] = hooks
+        try JSONSerialization.data(withJSONObject: root).write(to: URL(fileURLWithPath: settings))
+
+        let restored = HookRestorer.restoreMissing(for: .claude, settingsPath: settings, kanbanHome: home)
+
+        #expect(restored == ["3 repeated Kanban hook entries removed"])
+        let after = try read(settings)
+        #expect(commands(after, "SessionStart") == [home + "/hook.sh", "/u/.siesta/refresh-wake.sh"])
+        #expect(commands(after, "Stop") == [home + "/hook.sh"])
+        #expect(((after["hooks"] as? [String: Any])?["Stop"] as? [Any])?.count == 1)
+        // Settled: nothing more to write.
+        #expect(HookRestorer.restoreMissing(for: .claude, settingsPath: settings, kanbanHome: home).isEmpty)
+    }
+
     @Test func addsOnlyWhatIsMissingAndLeavesAUserStatusLine() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(atPath: dir) }

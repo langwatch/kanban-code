@@ -80,7 +80,9 @@ public enum HookRestorer {
             root = parsed
         }
 
-        let restored = merge(into: &root, for: assistant, kanbanHome: kanbanHome)
+        var restored = merge(into: &root, for: assistant, kanbanHome: kanbanHome)
+        let repeats = removeRepeatedEntries(from: &root)
+        if repeats > 0 { restored.append("\(repeats) repeated Kanban hook entries removed") }
         ensureScripts(for: assistant, kanbanHome: kanbanHome)
         guard !restored.isEmpty else { return [] }
         // The file changed under us (Claude Code saving its own settings):
@@ -131,6 +133,52 @@ public enum HookRestorer {
             restored.append("cleanupPeriodDays")
         }
         return restored
+    }
+
+    /// Drops repeats of a Kanban Code hook entry: an entry identical to one
+    /// before it in the same event (same matcher, same fields), and a second
+    /// call of the hook script in an event that already calls it. Other
+    /// tools' entries keep their place; a group left empty goes. A settings
+    /// file mirrored between machines can arrive with both machines' entries
+    /// in one group, which the home rewrite turns into two identical ones.
+    /// Returns how many entries it dropped.
+    @discardableResult
+    static func removeRepeatedEntries(from root: inout [String: Any]) -> Int {
+        guard var hooks = root["hooks"] as? [String: Any] else { return 0 }
+        var dropped = 0
+        for (event, value) in hooks {
+            guard let groups = value as? [[String: Any]] else { continue }
+            var seen: [[String: Any]] = []
+            var scriptSeen = false
+            var kept: [[String: Any]] = []
+            for var group in groups {
+                guard let entries = group["hooks"] as? [[String: Any]] else {
+                    kept.append(group)
+                    continue
+                }
+                let matcher = group["matcher"] as? String ?? ""
+                let filtered = entries.filter { entry in
+                    let command = entry["command"] as? String ?? ""
+                    guard command.contains(".kanban-code/") else { return true }
+                    let isScript = command.hasSuffix(".kanban-code/hook.sh")
+                    var keyed = entry
+                    keyed["__matcher"] = matcher
+                    if (isScript && scriptSeen) || seen.contains(where: { NSDictionary(dictionary: $0).isEqual(to: keyed) }) {
+                        dropped += 1
+                        return false
+                    }
+                    seen.append(keyed)
+                    if isScript { scriptSeen = true }
+                    return true
+                }
+                if filtered.isEmpty && !entries.isEmpty { continue }
+                group["hooks"] = filtered
+                kept.append(group)
+            }
+            if dropped > 0 { hooks[event] = kept }
+        }
+        if dropped > 0 { root["hooks"] = hooks }
+        return dropped
     }
 
     /// The events of this assistant whose settings do not call the hook script.
