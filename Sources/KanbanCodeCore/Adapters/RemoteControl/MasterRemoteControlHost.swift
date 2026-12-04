@@ -160,6 +160,22 @@ public final class MasterRemoteControlHost: RemoteControlHost, @unchecked Sendab
         }
     }
 
+    /// The directory a task's `cwd` names, checked: an existing directory,
+    /// not together with `worktree`. Nil when the task runs in the project.
+    nonisolated static func taskDirectory(_ request: RemoteTaskRequest, projectPath: String) throws -> String? {
+        guard let raw = request.cwd?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        guard request.worktree == nil else {
+            throw RemoteHostError.badRequest("cwd and worktree are exclusive: cwd names a directory that already exists")
+        }
+        let path = (raw as NSString).standardizingPath
+        guard path.hasPrefix("/") else { throw RemoteHostError.badRequest("cwd must be an absolute path, not \(raw)") }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw RemoteHostError.badRequest("cwd \(path) is not a directory on this machine")
+        }
+        return path == projectPath ? nil : path
+    }
+
     public func createTask(_ request: RemoteTaskRequest) async throws -> RemoteCard {
         var projectPath = await MainActor.run {
             RemoteBoardMapper.resolveProject(request.project, in: store.state.configuredProjects)?.path
@@ -194,6 +210,7 @@ public final class MasterRemoteControlHost: RemoteControlHost, @unchecked Sendab
                 assistant = engine.platform.defaultAssistant()
             }
             let title = request.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cwd = try Self.taskDirectory(request, projectPath: projectPath)
             let imagePaths = try RemotePromptImages.write(
                 RemotePromptImages.decode(request.images), to: RemotePromptImages.taskDirectory, prefix: "remote")
             return engine.createRemoteTask(RemoteLaunchRequest(
@@ -207,7 +224,8 @@ public final class MasterRemoteControlHost: RemoteControlHost, @unchecked Sendab
                 imagePaths: imagePaths,
                 machine: request.machine?.trimmingCharacters(in: .whitespacesAndNewlines),
                 human: request.human == true,
-                origin: request.origin ?? .human
+                origin: request.origin ?? .human,
+                cwd: cwd
             ))
         }
         for _ in 0..<30 {

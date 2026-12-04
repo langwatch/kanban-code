@@ -38,7 +38,7 @@ const fs = require("fs");
 const dir = process.env.FAKE_RUSH_DIR;
 const hostsPath = dir + "/hosts.json";
 const args = process.argv.slice(2);
-const stdin = args[1] === "answer" || args[1] === "send" ? fs.readFileSync(0, "utf-8") : undefined;
+const stdin = args[1] === "answer" || args[1] === "send" || args.includes("--prompt-file") ? fs.readFileSync(0, "utf-8") : undefined;
 fs.appendFileSync(dir + "/calls.jsonl", JSON.stringify({ args, stdin, rushSession: process.env.RUSH_SESSION ?? null }) + "\\n");
 const hosts = fs.existsSync(hostsPath) ? JSON.parse(fs.readFileSync(hostsPath, "utf-8")) : [];
 const save = () => fs.writeFileSync(hostsPath, JSON.stringify(hosts));
@@ -194,6 +194,7 @@ describe("agents on rush hosts", { skip: !hasTmux() }, () => {
   test("a new agent starts a rush host and its card names it", () => {
     const result = ensureAgentSession(identity, { cwd: workspace, model: "haiku", env: { FOO: "bar" } });
     assert.equal(result.action, "launched");
+    // As root the agent also gets IS_SANDBOX=1 (rushAgentEnv); the tests run as a user.
     assert.equal(result.tmuxName, `rush-${hostId}`);
 
     const [start] = starts();
@@ -207,6 +208,7 @@ describe("agents on rush hosts", { skip: !hasTmux() }, () => {
       "--env", "FOO=bar",
       "--env", `KANBAN_SESSION_ID=${identity.sessionId}`,
       "--env", `KANBAN_SLUG=${slug}`,
+      "--env", `KANBAN_CARD_ID=${card.id}`,
       "--meta", `kanban_session=rush-${hostId}`,
       "--meta", `kanban_agent=${slug}`,
       "--meta", `kanban_card=${card.id}`,
@@ -217,6 +219,13 @@ describe("agents on rush hosts", { skip: !hasTmux() }, () => {
     assert.equal(card.sessionLink?.sessionId, identity.sessionId);
     assert.equal(card.worktreeLink?.path, workspace);
     assert.equal(agentSessionName(slug), `rush-${hostId}`);
+  });
+
+  test("a first message is handed to rush on stdin as the host starts", () => {
+    ensureAgentSession(identity, { cwd: workspace, prompt: "read the plan" });
+    const [start] = starts();
+    assert.equal(start.args[start.args.indexOf("--prompt-file") + 1], "-");
+    assert.equal(start.stdin, "read the plan");
   });
 
   test("a running host is never started again, and the card is left as it is", () => {

@@ -39,6 +39,7 @@ JSON bodies, up to 48 MiB. Dates are ISO 8601 with milliseconds, UTC (`2026-09-2
 - `sideChat`: the `/v1/cards/{id}/side-chat` routes, and `human` on prompts and tasks.
 - `slashCommands`: `GET /v1/cards/{id}/slash-commands`.
 - `cardSearch`: `GET /v1/cards/search`.
+- `taskCwd`: `cwd` on tasks, an existing directory (a worktree made elsewhere included) the card's session runs in instead of the project checkout. `kanban launch` uses it to hand a session to the master running on the same machine.
 - `push`: `PUT /v1/me/push` and `DELETE /v1/me/push` (see "Push to the iPhone" below).
 - `conversations`: the `/v1/cards/{id}/conversations` routes, `conversation` on prompts and `conversations` on cards (see [`conversations.md`](conversations.md)).
 

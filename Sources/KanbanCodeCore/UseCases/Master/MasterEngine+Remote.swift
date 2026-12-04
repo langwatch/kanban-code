@@ -10,7 +10,7 @@ extension MasterEngine {
     public func createRemoteTask(_ request: RemoteLaunchRequest) -> String {
         let trimmed = request.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = String((request.title ?? trimmed.components(separatedBy: .newlines).first ?? trimmed).prefix(100))
-        let link = Link(
+        var link = Link(
             name: name,
             projectPath: request.projectPath,
             column: request.launch ? .inProgress : .backlog,
@@ -21,16 +21,19 @@ extension MasterEngine {
             modelOverride: request.model,
             assistant: request.assistant
         )
+        let cwd = request.cwd.flatMap { $0 == request.projectPath ? nil : $0 }
+        if let cwd { link.worktreeLink = WorktreeLink(path: cwd) }
         store.dispatch(.createManualTask(link))
         KanbanCodeLog.info("remote", "Created task card=\(link.id.prefix(12)) project=\(request.projectPath) launch=\(request.launch)")
         guard request.launch else { return link.id }
-        launchRemoteCard(link: link, worktree: request.worktree, machine: request.machine, human: request.human)
+        launchRemoteCard(link: link, worktree: request.worktree, machine: request.machine, human: request.human, cwd: cwd)
         return link.id
     }
 
     /// `machine` is "mac", the name of a machine, or nil for the defaults
-    /// of the project.
-    func launchRemoteCard(link: Link, worktree: String?, machine: String? = nil, human: Bool = false) {
+    /// of the project. `cwd` is a directory inside the project the session
+    /// runs in, nil for the project checkout.
+    func launchRemoteCard(link: Link, worktree: String?, machine: String? = nil, human: Bool = false, cwd: String? = nil) {
         let projectPath = link.projectPath ?? NSHomeDirectory()
         let assistant = link.effectiveAssistant
         if let machine, !isLocalMachine(machine), let peer = peerMachine(named: machine) {
@@ -57,11 +60,13 @@ extension MasterEngine {
             if prompt.isEmpty { prompt = link.promptBody ?? link.name ?? "" }
             let isGitRepo = FileManager.default.fileExists(atPath: (projectPath as NSString).appendingPathComponent(".git"))
             let worktreeName = (isGitRepo && assistant.supportsWorktree) ? worktree : nil
+            // A directory on this machine means nothing to a remote one.
+            let launchPath = choice.runRemotely ? projectPath : (cwd ?? projectPath)
             launch(
                 cardId: link.id,
                 prompt: prompt,
-                projectPath: projectPath,
-                worktreeName: worktreeName,
+                projectPath: launchPath,
+                worktreeName: cwd == nil ? worktreeName : nil,
                 runRemotely: choice.runRemotely,
                 skipPermissions: skipPermissions,
                 images: (link.promptImagePaths ?? []).compactMap { ImageAttachment.fromPath($0) },

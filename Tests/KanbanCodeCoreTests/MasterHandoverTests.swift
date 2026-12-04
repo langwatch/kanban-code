@@ -12,6 +12,7 @@ private final class RecordingTmux: TmuxManagerPort, @unchecked Sendable {
     private let lock = NSLock()
     private var _created: [(name: String, command: String?)] = []
     private var _killed: [String] = []
+    private var _paths: [String] = []
     private var _pasted: [String] = []
     private var _failCreate: String?
     var pasted: [String] { lock.withLock { _pasted } }
@@ -22,11 +23,13 @@ private final class RecordingTmux: TmuxManagerPort, @unchecked Sendable {
     }
     var created: [(name: String, command: String?)] { lock.withLock { _created } }
     var killed: [String] { lock.withLock { _killed } }
+    /// The directory each new session started in.
+    var paths: [String] { lock.withLock { _paths } }
 
     func listSessions() async throws -> [TmuxSession] { [] }
     func createSession(name: String, path: String, command: String?) async throws {
         if let failure = failCreate { throw TmuxError.createFailed(name: name, message: failure) }
-        lock.withLock { _created.append((name, command)) }
+        lock.withLock { _created.append((name, command)); _paths.append(path) }
     }
     func killSession(name: String) async throws { lock.withLock { _killed.append(name) } }
     func findSessionForWorktree(sessions: [TmuxSession], worktreePath: String, branch: String?) -> TmuxSession? { nil }
@@ -995,6 +998,52 @@ struct MasterHandoverTests {
         #expect(box.store.state.links[card.id] == nil)
         for _ in 0..<50 where mac.tmux.created.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
         #expect(mac.tmux.created.count == 1)
+        #expect(box.tmux.created.isEmpty)
+    }
+}
+
+// MARK: - Tasks in a directory the master did not make
+
+@Suite("A task runs in the directory it names", .serialized)
+@MainActor
+struct TaskDirectoryTests {
+    @Test("a task with cwd runs in that worktree and the card keeps it")
+    func taskRunsInCwd() async throws {
+        let root = (NSTemporaryDirectory() as NSString).appendingPathComponent("task-cwd-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let box = try TestMaster(name: "box", root: root, alwaysOn: true)
+        let project = "\(box.home)/Projects/app"
+        let worktree = "\(project)/.worktrees/audit"
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        box.store.dispatch(.settingsLoaded(projects: [Project(path: project)], excludedPaths: [], remote: nil,
+                                           remoteMode: .ssh, boxd: nil))
+        await box.store.loadLocalLinks()
+
+        let host = MasterRemoteControlHost(engine: box.engine)
+        let card = try await host.createTask(RemoteTaskRequest(project: project, prompt: "audit it", name: "audit", cwd: worktree))
+        #expect(card.title == "audit")
+        #expect(box.store.state.links[card.id]?.projectPath == project)
+        #expect(box.store.state.links[card.id]?.worktreeLink?.path == worktree)
+        for _ in 0..<50 where box.tmux.created.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(box.tmux.paths == [worktree])
+    }
+
+    @Test("a task with a cwd that is not a directory, or with a worktree too, is refused")
+    func badCwdRefused() async throws {
+        let root = (NSTemporaryDirectory() as NSString).appendingPathComponent("task-cwd-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let box = try TestMaster(name: "box", root: root, alwaysOn: true)
+        let project = "\(box.home)/Projects/app"
+        try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
+        box.store.dispatch(.settingsLoaded(projects: [Project(path: project)], excludedPaths: [], remote: nil,
+                                           remoteMode: .ssh, boxd: nil))
+        let host = MasterRemoteControlHost(engine: box.engine)
+        await #expect(throws: RemoteHostError.self) {
+            _ = try await host.createTask(RemoteTaskRequest(project: project, prompt: "x", cwd: "\(project)/missing"))
+        }
+        await #expect(throws: RemoteHostError.self) {
+            _ = try await host.createTask(RemoteTaskRequest(project: project, prompt: "x", worktree: "w", cwd: project))
+        }
         #expect(box.tmux.created.isEmpty)
     }
 }

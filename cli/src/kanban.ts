@@ -128,6 +128,8 @@ import {
 } from "./subagents.js";
 import type { CodingAssistant } from "./types.js";
 import { cardSelfCompactRules, parseContextThreshold, tokenLabel } from "./self-compact.js";
+import { launchThroughMaster, localMaster } from "./agents/master-launch.js";
+import { checkRushDelivery } from "./agents/rush-host.js";
 
 const program = new Command();
 
@@ -566,9 +568,14 @@ program
     }
 
     const send = opts.keys ? sendTmuxKeys : pasteTmuxPrompt;
-    const result = mode === "interrupt"
-      ? interruptTmuxPrompt(card.tmuxLink.sessionName, message, send)
-      : send(card.tmuxLink.sessionName, message);
+    const sentAt = Date.now();
+    const result = checkRushDelivery(
+      card.tmuxLink.sessionName,
+      mode === "interrupt"
+        ? interruptTmuxPrompt(card.tmuxLink.sessionName, message, send)
+        : send(card.tmuxLink.sessionName, message),
+      sentAt
+    );
 
     // No announce here: the prompt is mirrored to Slack only once the agent's
     // UserPromptSubmit hook confirms it was actually received (the daemon does
@@ -586,6 +593,7 @@ program
         },
         { json: true }
       );
+      if (!result.ok) process.exitCode = 1;
     } else {
       if (result.ok) {
         console.log(`Sent to ${card.tmuxLink.sessionName}`);
@@ -607,18 +615,51 @@ program
   .option("--no-skip-permissions", "Do NOT pass --dangerously-skip-permissions")
   .option("--no-resume", "Always start a fresh session, never resume a prior one under this slug (for ephemeral agents)")
   .option("--host <host>", "Where the session runs: tmux, or rush (a rush host that moves between signed-in Claude accounts)", "tmux")
+  .option("--prompt <text>", "The session's first message")
+  .option("--prompt-file <path>", "Read the session's first message from a file (- for stdin)")
   .option("-j, --json", "Output as JSON")
-  .action((slug: string, opts) => {
+  .action(async (slug: string, opts) => {
     try {
       const cwd = resolve(opts.cwd);
       if (!existsSync(cwd)) throw new Error(`cwd does not exist: ${cwd}`);
       if (!isAgentHost(opts.host)) throw new Error(`--host must be tmux or rush, not ${JSON.stringify(opts.host)}`);
+      if (opts.prompt !== undefined && opts.promptFile !== undefined) throw new Error("--prompt and --prompt-file are exclusive");
+      const prompt: string | undefined =
+        opts.promptFile !== undefined
+          ? readFileSync(opts.promptFile === "-" ? 0 : opts.promptFile, "utf-8")
+          : opts.prompt;
+
+      // A master on this machine owns links.json: it makes the card and
+      // starts the session, or the card would be overwritten.
+      const master = localMaster();
+      if (master && "problem" in master) throw new Error(master.problem);
+      if (master) {
+        const result = await launchThroughMaster(master.client, {
+          slug,
+          cwd,
+          model: opts.model,
+          prompt,
+          forceFresh: opts.resume === false,
+        });
+        if (opts.json) {
+          output(result, opts);
+        } else {
+          const verb = { "noop-running": "already running", launched: "launched", resumed: "resumed" }[result.action];
+          output(
+            `Agent "${slug}" ${verb} by the master here (card ${result.cardId}, ${result.card.runtime} ${result.tmuxName || "starting"}, session ${result.sessionId ?? "starting"})`,
+            opts
+          );
+        }
+        return;
+      }
+
       const identity = agentIdentity(slug, "claude", opts.host);
       const result = ensureAgentSession(identity, {
         cwd,
         model: opts.model,
         skipPermissions: opts.skipPermissions,
         forceFresh: opts.resume === false,
+        prompt,
       });
       if (opts.json) {
         output(result, opts);
@@ -1641,9 +1682,12 @@ subagentCmd
       const session = target.tmuxLink?.sessionName;
       if (!session) throw new Error(`Subagent ${target.id} has no tmux session.`);
       const send = opts.keys ? sendTmuxKeys : pasteTmuxPrompt;
-      const result = mode === "interrupt"
-        ? interruptTmuxPrompt(session, body, send)
-        : send(session, body);
+      const sentAt = Date.now();
+      const result = checkRushDelivery(
+        session,
+        mode === "interrupt" ? interruptTmuxPrompt(session, body, send) : send(session, body),
+        sentAt
+      );
       if (!result.ok) throw new Error(result.error ?? "tmux paste failed");
       if (opts.json) output({ cardId: target.id, mode, sent: true }, { json: true });
       else console.log(`Sent to ${target.id}`);

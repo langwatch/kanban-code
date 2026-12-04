@@ -22,6 +22,8 @@ import {
   RUSH_AGENT_META,
   RUSH_CARD_META,
   RUSH_SESSION_META,
+  rushAgentEnv,
+  sendRushMessage,
 } from "./rush-host.js";
 import { upsertCard, isoNow, findCardByName } from "../cards.js";
 import { generateKsuid } from "../ksuid.js";
@@ -49,6 +51,9 @@ export interface LaunchOptions {
   /// How long a runtime that is named after launch gets to come up before the
   /// name is given up on. A loaded box draws its first frame slowly.
   nameTimeoutMs?: number;
+  /// The first message. Only a rush host takes it at start; a tmux session
+  /// gets its first message with `kanban send` once it is up.
+  prompt?: string;
 }
 
 export type LaunchAction = "noop-running" | "launched" | "resumed";
@@ -89,6 +94,9 @@ export function ensureAgentSession(
   opts: LaunchOptions
 ): LaunchResult {
   if (identity.host === "rush") return ensureRushAgentSession(identity, opts);
+  if (opts.prompt !== undefined) {
+    throw new Error("A first message at launch needs --host rush; start the tmux session, then use kanban send");
+  }
 
   const spec = runtimeSpec(identity.runtime);
   const bin = opts.bin ?? spec.bin;
@@ -220,11 +228,13 @@ export function ensureRushAgentSession(
         model: opts.model,
         permissionMode: skipPerms ? "bypassPermissions" : undefined,
         binary: opts.bin,
-        env: {
+        env: rushAgentEnv({
           ...(opts.env ?? {}),
           KANBAN_SESSION_ID: sessionId,
           KANBAN_SLUG: identity.slug,
-        },
+          KANBAN_CARD_ID: cardId,
+        }),
+        prompt: opts.prompt,
         meta: {
           [RUSH_SESSION_META]: rushSessionNameFor(sessionId),
           [RUSH_AGENT_META]: identity.slug,
@@ -238,6 +248,9 @@ export function ensureRushAgentSession(
       action = resume ? "resumed" : "launched";
     }
   }
+
+  // A host already in place takes the first message as its next one.
+  if (action === "noop-running" && opts.prompt !== undefined) sendRushMessage(hostId, opts.prompt);
 
   const launchIdentity: AgentIdentity = { ...identity, sessionId, tmuxName: `rush-${hostId}` };
   const card = upsertAgentCard(launchIdentity, opts.cwd, cardId);

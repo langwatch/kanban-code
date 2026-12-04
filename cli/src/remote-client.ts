@@ -237,6 +237,8 @@ export interface RemoteTaskRequest {
   machine?: string;
   /** "agent" when an agent asks for the card; omitted, the human. */
   origin?: "human" | "agent";
+  /** Feature taskCwd: an existing directory inside the project the session runs in. */
+  cwd?: string;
 }
 
 /**

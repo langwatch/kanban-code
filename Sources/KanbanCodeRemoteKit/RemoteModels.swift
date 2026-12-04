@@ -41,9 +41,12 @@ public enum RemoteAPI {
         /// `PUT /v1/me/push` and `DELETE /v1/me/push`: the iPhone app's APNs
         /// device token, which the master sends attention requests to.
         public static let push = "push"
+        /// `cwd` on tasks: the card runs in that directory inside the
+        /// project, a worktree made elsewhere included.
+        public static let taskCwd = "taskCwd"
     }
 
-    public static let features = [Feature.images, Feature.queue, Feature.terminalScroll, Feature.machines, Feature.cardActions, Feature.worktrees, Feature.sideChat, Feature.slashCommands, Feature.cardSearch, Feature.fork, Feature.conversations, Feature.files, Feature.push]
+    public static let features = [Feature.images, Feature.queue, Feature.terminalScroll, Feature.machines, Feature.cardActions, Feature.worktrees, Feature.sideChat, Feature.slashCommands, Feature.cardSearch, Feature.fork, Feature.conversations, Feature.files, Feature.push, Feature.taskCwd]
 }
 
 /// What a device may do. `full` is a phone: everything, terminals included.
@@ -686,10 +689,15 @@ public struct RemoteTaskRequest: Codable, Sendable, Equatable {
     /// session; an agent-scope device always counts as `agent`. nil reads
     /// as the human.
     public var origin: CardOrigin?
+    /// An existing directory inside the project (a worktree made outside
+    /// Kanban Code included) the session runs in, instead of the project
+    /// checkout. Not with `worktree`.
+    public var cwd: String?
 
     public init(project: String, prompt: String, name: String? = nil, worktree: String? = nil,
                 assistant: String? = nil, model: String? = nil, launch: Bool? = nil, images: [RemoteImage]? = nil,
-                machine: String? = nil, human: Bool? = nil, origin: CardOrigin? = nil) {
+                machine: String? = nil, human: Bool? = nil, origin: CardOrigin? = nil, cwd: String? = nil) {
+        self.cwd = cwd
         self.project = project
         self.prompt = prompt
         self.name = name

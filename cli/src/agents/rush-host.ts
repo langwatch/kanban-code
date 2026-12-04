@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { findRush } from "../data.js";
+import { findRush, rushIdFromSessionName } from "../data.js";
 import { ensureSessionDir, isMissingCwdError, missingSessionDirMessage } from "../git.js";
 
 /// Agents on a rush host are found by these host metas: the session name the
@@ -25,6 +25,14 @@ export interface RushHostInfo {
   /// next message sent to it.
   sleeping?: boolean;
   meta?: Record<string, string> | null;
+  /// Why the agent last exited, when it failed.
+  error?: string;
+  /// When rush last changed the host's record.
+  updatedAt?: string;
+  /// When the turn under way, or the last one, began.
+  turnBegan?: string;
+  /// When its last turn ended, null before the first.
+  lastReplyAt?: string | null;
 }
 
 /// The id rush gives a host started on `sessionId`: its first eight hex
@@ -121,6 +129,17 @@ export function listAgentRushHosts(slug: string): RushHostInfo[] {
   return listRushHosts({ [RUSH_AGENT_META]: slug });
 }
 
+/// What a hosted Claude needs in its environment besides the caller's.
+/// Claude refuses --dangerously-skip-permissions as root unless it is told
+/// it runs in a sandbox, and the master sets the same for every session it
+/// starts on a root host; without it the agent exits on its first message.
+export function rushAgentEnv(
+  base: Record<string, string>,
+  uid: number | undefined = process.getuid?.()
+): Record<string, string> {
+  return uid === 0 ? { IS_SANDBOX: "1", ...base } : { ...base };
+}
+
 export interface RushStartOptions {
   cwd: string;
   sessionId: string;
@@ -131,6 +150,8 @@ export interface RushStartOptions {
   binary?: string;
   env: Record<string, string>;
   meta: Record<string, string>;
+  /// The first message, delivered as the host starts (read from stdin).
+  prompt?: string;
 }
 
 /// The argv of `rush session start` for a Claude agent.
@@ -141,6 +162,7 @@ export function rushStartArgs(o: RushStartOptions): string[] {
   if (o.permissionMode) args.push("--permission-mode", o.permissionMode);
   if (o.model) args.push("--model", o.model);
   if (o.binary) args.push("--binary", o.binary);
+  if (o.prompt !== undefined) args.push("--prompt-file", "-");
   for (const [k, v] of Object.entries(o.env)) args.push("--env", `${k}=${v}`);
   for (const [k, v] of Object.entries(o.meta)) args.push("--meta", `${k}=${v}`);
   args.push("--json");
@@ -153,7 +175,7 @@ export function startRushHost(o: RushStartOptions): RushHostInfo {
   const dir = ensureSessionDir(o.cwd);
   if (dir.kind === "failed") throw new Error(missingSessionDirMessage(o.cwd, dir));
   try {
-    return parseJsonOut<RushHostInfo>(() => runRush(rushStartArgs(o)));
+    return parseJsonOut<RushHostInfo>(() => runRush(rushStartArgs(o), o.prompt));
   } catch (e: any) {
     if (isMissingCwdError(String(e?.message ?? e))) throw new Error(missingSessionDirMessage(o.cwd, dir));
     throw e;
@@ -170,6 +192,12 @@ export function stopRushHost(id: string): { ok: boolean; error?: string } {
   }
 }
 
+/// Send a message to a host: queued behind a turn under way, or waking a
+/// resting host.
+export function sendRushMessage(id: string, text: string): void {
+  runRush(["session", "send", id], text);
+}
+
 /// Answer the question a host waits on.
 export function answerRushHost(id: string, text: string): { ok: boolean; error?: string } {
   try {
@@ -178,4 +206,63 @@ export function answerRushHost(id: string, text: string): { ok: boolean; error?:
   } catch (e: any) {
     return { ok: false, error: String(e?.stderr || e?.message || e) };
   }
+}
+
+/// What `rushDeliveryProblem` reads and waits with, so a test can stage a host.
+export interface RushDeliveryIO {
+  info(id: string): RushHostInfo | undefined;
+  sleep(ms: number): void;
+  now(): number;
+}
+
+const REAL_DELIVERY_IO: RushDeliveryIO = {
+  info: rushHostInfo,
+  sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  now: () => Date.now(),
+};
+
+/// How long a turn has to keep running before the message counts as taken.
+/// An agent that cannot start (a refused flag, a missing login) exits within
+/// a second or two of being woken.
+const DELIVERY_SETTLE_MS = 4_000;
+
+/// Whether a message sent to a rush host at `sentAt` reached an agent that
+/// works on it. `rush session send` answers once the message is in the
+/// host's inbox, before the host wakes its agent, so an agent that exits at
+/// once still reads as sent. Returns why it failed, or undefined when the
+/// agent took it, or when nothing went wrong in `timeoutMs`.
+export function rushDeliveryProblem(
+  id: string,
+  sentAt: number,
+  { timeoutMs = 30_000, pollMs = 500, io = REAL_DELIVERY_IO }: { timeoutMs?: number; pollMs?: number; io?: RushDeliveryIO } = {}
+): string | undefined {
+  const since = (stamp?: string | null) => (stamp ? Date.parse(stamp) >= sentAt - 1_000 : false);
+  const deadline = io.now() + timeoutMs;
+  for (;;) {
+    const host = io.info(id);
+    if (host) {
+      const running = host.state === "working" || host.state === "blocked" || host.state === "starting";
+      if (since(host.lastReplyAt)) return undefined;
+      if (!running && host.error && since(host.updatedAt)) return host.error;
+      if (running && since(host.turnBegan) && io.now() - Date.parse(host.turnBegan!) >= DELIVERY_SETTLE_MS) return undefined;
+    }
+    if (io.now() >= deadline) return undefined;
+    io.sleep(pollMs);
+  }
+}
+
+/// A send to a rush host made at `sentAt`, failed when the host's agent did
+/// not take the message. Other sessions pass through as they are.
+export function checkRushDelivery(
+  sessionName: string,
+  result: { ok: boolean; error?: string },
+  sentAt: number,
+  check: (id: string, sentAt: number) => string | undefined = rushDeliveryProblem
+): { ok: boolean; error?: string } {
+  const id = rushIdFromSessionName(sessionName);
+  if (!result.ok || !id) return result;
+  const problem = check(id, sentAt);
+  return problem
+    ? { ok: false, error: `rush host ${id} took the message, but its agent exited before working on it: ${problem}` }
+    : result;
 }

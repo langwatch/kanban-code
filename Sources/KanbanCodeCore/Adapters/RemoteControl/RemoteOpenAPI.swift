@@ -191,7 +191,7 @@ enum RemoteOpenAPI {
     "schemas": {
       "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "string"}}},
       "PushRegistration": {"type": "object", "required": ["token", "environment", "bundleId"], "properties": {"token": {"type": "string", "description": "APNs device token, hex"}, "environment": {"type": "string", "enum": ["sandbox", "production"]}, "bundleId": {"type": "string"}, "updatedAt": {"type": "string", "format": "date-time"}}},
-      "Health": {"type": "object", "properties": {"app": {"type": "string"}, "version": {"type": "string"}, "apiVersion": {"type": "integer"}, "hostName": {"type": "string"}, "features": {"type": "array", "items": {"type": "string", "enum": ["images", "queue", "terminalScroll", "machines", "cardActions", "worktrees", "sideChat", "slashCommands", "cardSearch", "fork", "conversations", "files", "push"]}, "description": "what the server supports beyond apiVersion 1; missing on older servers"}}},
+      "Health": {"type": "object", "properties": {"app": {"type": "string"}, "version": {"type": "string"}, "apiVersion": {"type": "integer"}, "hostName": {"type": "string"}, "features": {"type": "array", "items": {"type": "string", "enum": ["images", "queue", "terminalScroll", "machines", "cardActions", "worktrees", "sideChat", "slashCommands", "cardSearch", "fork", "conversations", "files", "push", "taskCwd"]}, "description": "what the server supports beyond apiVersion 1; missing on older servers"}}},
       "Device": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "scope": {"type": "string", "enum": ["full", "agent"]}, "createdAt": {"type": "string", "format": "date-time"}, "lastSeenAt": {"type": ["string", "null"], "format": "date-time"}}},
       "PR": {"type": "object", "properties": {"number": {"type": "integer"}, "url": {"type": ["string", "null"]}, "title": {"type": ["string", "null"]}, "status": {"type": ["string", "null"], "description": "open, draft, merged or closed"}}},
       "Terminal": {"type": "object", "properties": {"sessionName": {"type": "string"}, "label": {"type": "string"}, "isPrimary": {"type": "boolean"}}},
@@ -251,7 +251,8 @@ enum RemoteOpenAPI {
           "model": {"type": "string"},
           "launch": {"type": "boolean", "description": "false only creates the card in the backlog"},
           "images": {"type": "array", "maxItems": 6, "items": {"$ref": "#/components/schemas/Image"}},
-          "machine": {"type": "string", "description": "where the card runs: a name from GET /v1/machines, or mac/local/here for this master; omit for the project default"}
+          "machine": {"type": "string", "description": "where the card runs: a name from GET /v1/machines, or mac/local/here for this master; omit for the project default"},
+          "cwd": {"type": "string", "description": "feature taskCwd: an existing absolute directory inside the project (a worktree made elsewhere included) the session runs in; not with worktree"}
         }
       },
       "PromptRequest": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string", "description": "may be empty when images has some"}, "mode": {"type": "string", "enum": ["queue", "now"], "default": "queue"}, "images": {"type": "array", "maxItems": 6, "items": {"$ref": "#/components/schemas/Image"}}, "human": {"type": "boolean", "description": "true only when the human typed and sent this himself in a chat composer; ignored for scope agent"}, "conversation": {"type": "string", "description": "the id of the card's conversation the prompt belongs to; the owner adds its header"}}},
