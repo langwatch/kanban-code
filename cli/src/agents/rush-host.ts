@@ -244,7 +244,9 @@ export function rushDeliveryProblem(
       const running = host.state === "working" || host.state === "blocked" || host.state === "starting";
       if (since(host.lastReplyAt)) return undefined;
       if (!running && host.error && since(host.updatedAt)) return host.error;
-      if (running && since(host.turnBegan) && io.now() - Date.parse(host.turnBegan!) >= DELIVERY_SETTLE_MS) return undefined;
+      // An agent that has kept a turn going for a while is up: the message
+      // is its, or waits in rush's queue behind the turn under way.
+      if (running && host.turnBegan && io.now() - Date.parse(host.turnBegan) >= DELIVERY_SETTLE_MS) return undefined;
     }
     if (io.now() >= deadline) return undefined;
     io.sleep(pollMs);

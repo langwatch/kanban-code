@@ -235,6 +235,11 @@ describe("a message sent to a rush host", () => {
   test("is taken once a turn keeps running, or a reply came", () => {
     const working = staged([host({ state: "working", turnBegan: "2026-12-04T10:20:24Z" })]);
     assert.equal(rushDeliveryProblem("4aa699b1", sentAt, { io: working, timeoutMs: 60_000 }), undefined);
+    const busy = staged([host({ state: "working", turnBegan: "2026-12-04T10:19:00Z" })]);
+    let polls = 0;
+    const counted = { ...busy, info: () => (polls++, busy.info()) };
+    assert.equal(rushDeliveryProblem("4aa699b1", sentAt, { io: counted }), undefined);
+    assert.equal(polls, 1, "a turn already under way takes the message into rush's queue at once");
     const replied = staged([host({ state: "idle", lastReplyAt: "2026-12-04T10:20:30Z", error: "old", updatedAt: "2026-12-04T10:20:30Z" })]);
     assert.equal(rushDeliveryProblem("4aa699b1", sentAt, { io: replied }), undefined);
   });
