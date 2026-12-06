@@ -17,10 +17,12 @@ describe("hook installer (sandboxed)", () => {
     settings = join(claudeDir, "settings.json");
     process.env.KANBAN_CODE_HOME = home;
     process.env.CLAUDE_CONFIG_DIR = claudeDir;
+    process.env.LANGWATCH_ATTRIBUTE_PROVIDERS_DIR = join(home, "attribute-providers");
   });
   afterEach(() => {
     delete process.env.KANBAN_CODE_HOME;
     delete process.env.CLAUDE_CONFIG_DIR;
+    delete process.env.LANGWATCH_ATTRIBUTE_PROVIDERS_DIR;
     rmSync(home, { recursive: true, force: true });
     rmSync(claudeDir, { recursive: true, force: true });
   });

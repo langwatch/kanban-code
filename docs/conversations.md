@@ -27,6 +27,10 @@ A conversation started from an agent message ("Continue in new conversation") ad
 
 The prompt goes through the card's normal send path: the queue, the prompt journal, images and the retry of a failed send. `QueuedPrompt.conversation` holds the id; the header is added when the prompt leaves the queue, so the queue shows the text as typed.
 
+## Cost per conversation in LangWatch
+
+When LangWatch is set up on the machine (`~/.langwatch` exists), Kanban writes an attribute provider to `~/.langwatch/attribute-providers/kanban` (or into `LANGWATCH_ATTRIBUTE_PROVIDERS_DIR`). The LangWatch Claude Code plugin runs it on every prompt. It reads the `[conversation <slug> "<title>"]` header and prints `kanban.conversation`, `kanban.conversation_title` and, from `KANBAN_CARD_ID`, `kanban.card`. LangWatch stamps those on the turn's model calls, so a session's cost splits by conversation. A prompt of Main carries no conversation. The app writes the provider at launch and the headless CLI when it installs hooks.
+
 ## What the conversation shows
 
 - The human's messages, from when they were queued.

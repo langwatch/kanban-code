@@ -229,6 +229,7 @@ final class ServerMaster {
             }
         }
         _ = HookManager.refreshHookScript()
+        if LangWatchAttributeProvider.install() { say("installed the LangWatch attribute provider") }
         if FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.claude"),
            HookRestorer.recordedOptIn(for: .claude) != false {
             _ = try? VaultHook.install()

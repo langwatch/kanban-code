@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { kanbanHome, claudeSettingsPath } from "./paths.js";
 import { sortedStringify } from "./cards.js";
+import { installAttributeProvider } from "./langwatch-attributes.js";
 
 /// Claude Code hook events the runtime relies on. Stop drives auto-send;
 /// UserPromptSubmit lets the daemon detect a human/relay prompt; SubagentStart
@@ -191,6 +192,8 @@ export function installHooks(opts: InstallHooksOptions = {}): InstallHooksResult
 
   deployScript(hookScriptPath, HOOK_SCRIPT);
   deployScript(statuslinePath, STATUSLINE_SCRIPT);
+  // LangWatch, when set up here, tags each turn with its conversation.
+  installAttributeProvider();
 
   const root = readJson(settingsPath);
   const hooks = (root.hooks ?? {}) as Record<string, any[]>;

@@ -1446,6 +1446,10 @@ struct ContentView: View {
                 if HookManager.refreshHookScript() {
                     KanbanCodeLog.info("hooks", "hook script refreshed to current release")
                 }
+                // LangWatch, when set up here, tags each turn with its conversation.
+                if LangWatchAttributeProvider.install() {
+                    KanbanCodeLog.info("hooks", "LangWatch attribute provider written")
+                }
                 VaultHook.installWhereHooked()
                 PermissionHook.installWhereHooked()
                 systemTray.setup(store: store)
