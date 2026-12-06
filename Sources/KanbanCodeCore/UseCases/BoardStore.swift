@@ -127,6 +127,9 @@ public final class AppState: @unchecked Sendable {
     /// Messages queued in each live rush host, by session name; hosts with
     /// an empty queue are left out.
     public var rushQueues: [String: [String]] = [:]
+    /// The title last sent to each rush host by `/rename`, by session name,
+    /// so a host attached to its card again is not renamed twice.
+    public var rushSessionTitles: [String: String] = [:]
     /// What each blocked rush host waits on, by session name.
     public var rushNeeds: [String: String] = [:]
     /// The usage limit each rush host's assistant stopped on, by session
@@ -1046,6 +1049,9 @@ public enum Effect: Sendable {
     case cleanupBrowserCache(cardId: String)
     case refreshDiscovery
     case updateSessionIndex(sessionId: String, name: String)
+    /// Renames the Claude session of a live rush host to the card title
+    /// (see `RushSessionTitle`).
+    case renameRushSession(sessionName: String, title: String)
     case moveSessionFile(cardId: String, sessionId: String, oldPath: String, newProjectPath: String)
     /// `human` marks a prompt the human wrote himself, for a rush session
     /// that records it.
@@ -1361,6 +1367,7 @@ public enum Reducer {
 
         case .renameCard(let cardId, let name):
             guard var link = state.links[cardId] else { return [] }
+            let before = link
             link.name = name
             link.manualOverrides.name = true
             link.updatedAt = .now
@@ -1369,6 +1376,7 @@ public enum Reducer {
             if let sessionId = link.sessionLink?.sessionId {
                 effects.append(.updateSessionIndex(sessionId: sessionId, name: name))
             }
+            effects += RushSessionTitle.reduce(state: state, before: before, after: link, force: true)
             return effects
 
         case .setCardPinned(let cardId, let isPinned):
@@ -2500,6 +2508,7 @@ public enum Reducer {
         case .launchCompleted(let cardId, let tmuxName, let sessionLink, let worktreeLink, let isRemote):
             guard var link = state.links[cardId] else { return [] }
             state.cardStarts[cardId] = nil
+            RushSessionTitle.recordStarted(state: state, sessionName: tmuxName, title: link.name)
             let existingExtras = link.tmuxLink?.extraSessions
             link.tmuxLink = TmuxLink(sessionName: tmuxName, extraSessions: existingExtras)
             if let sl = sessionLink { link.sessionLink = sl }
@@ -2538,6 +2547,7 @@ public enum Reducer {
         case .resumeCompleted(let cardId, let tmuxName, let isRemote):
             guard var link = state.links[cardId] else { return [] }
             state.cardStarts[cardId] = nil
+            RushSessionTitle.recordStarted(state: state, sessionName: tmuxName, title: link.name)
             let existingExtras = link.tmuxLink?.extraSessions
             link.tmuxLink = TmuxLink(sessionName: tmuxName, extraSessions: existingExtras)
             link.isRemote = isRemote
@@ -2926,7 +2936,15 @@ public enum Reducer {
             }
 
             let linksChanged = state.links != mergedLinks
+            var titleEffects: [Effect] = []
             if linksChanged {
+                // A rush host just attached to a card (a session adopted
+                // into it) takes the card title.
+                for (id, link) in mergedLinks.sorted(by: { $0.key < $1.key }) {
+                    guard let previous = state.links[id],
+                          previous.tmuxLink?.sessionName != link.tmuxLink?.sessionName else { continue }
+                    titleEffects += RushSessionTitle.reduce(state: state, before: previous, after: link)
+                }
                 state.links = mergedLinks
             }
             state.lastRefresh = Date()
@@ -2939,7 +2957,7 @@ public enum Reducer {
             }
 
 
-            return linksChanged ? [.persistLinks(Array(mergedLinks.values))] : []
+            return linksChanged ? [.persistLinks(Array(mergedLinks.values))] + titleEffects : []
 
         case .gitHubIssuesUpdated(let updatedLinks):
             let updatedIds = Set(updatedLinks.map(\.id))

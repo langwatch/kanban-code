@@ -45,6 +45,26 @@ public actor EffectHandler {
         }
     }
 
+    /// Sends `/rename <title>` to a live rush host. A stopped host, or one
+    /// on a machine that is not connected, is left alone: it takes the
+    /// title from `--name` when Kanban starts it again.
+    private func renameRushSession(sessionName: String, title: String) async {
+        guard let rushId = RushSessionName.rushId(fromName: sessionName),
+              let command = RushSessionTitle.renameCommand(title),
+              let routing = tmuxAdapter as? RoutingTmuxAdapter,
+              let rush = try? routing.rush(forSession: sessionName)
+        else { return }
+        await acquireSend(sessionName)
+        defer { releaseSend(sessionName) }
+        do {
+            guard let info = try await rush.info(id: rushId), info.alive else { return }
+            try await rush.send(id: rushId, text: command)
+            KanbanCodeLog.info("effect", "Renamed \(sessionName) to the card title")
+        } catch {
+            KanbanCodeLog.warn("effect", "renameRushSession \(sessionName) failed: \(error)")
+        }
+    }
+
     /// A shell that fails takes only its own tab. A session of a card that
     /// fails takes the tmux link with it, so the card can be launched again.
     static func terminalFailure(cardId: String, sessionName: String, isExtra: Bool, error: any Error) -> Action {
@@ -217,6 +237,9 @@ public actor EffectHandler {
 
         case .updateSessionIndex(let sessionId, let name):
             try? SessionIndexReader.updateSummary(sessionId: sessionId, summary: name)
+
+        case .renameRushSession(let sessionName, let title):
+            await renameRushSession(sessionName: sessionName, title: title)
 
         case .moveSessionFile(let cardId, let sessionId, let oldPath, let newProjectPath):
             do {

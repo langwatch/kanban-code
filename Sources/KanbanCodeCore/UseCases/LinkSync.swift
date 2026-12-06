@@ -547,6 +547,12 @@ extension Reducer {
             effects.append(.killTmuxSessions(tmux.allSessionNames))
             effects.append(.cleanupTerminalCache(sessionNames: tmux.allSessionNames))
         }
+        // A card this master runs, renamed on another master: its session
+        // takes the new title here.
+        for id in outcome.changedIds.sorted() {
+            guard let link = state.links[id], let previous = before[id], previous.name != link.name else { continue }
+            effects += RushSessionTitle.reduce(state: state, before: previous, after: link)
+        }
         for link in outcome.deletedOwned {
             state.deletedCardIds.insert(link.id)
             if let sessionId = link.sessionLink?.sessionId { state.deletedSessionIds.insert(sessionId) }
