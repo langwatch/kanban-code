@@ -254,6 +254,8 @@ export interface RemotePromptRequest {
   text: string;
   mode?: "queue" | "now";
   images?: RemoteImage[];
+  /** The conversation of the card the prompt belongs to, such as swift-otter; absent for Main. */
+  conversation?: string;
 }
 
 // ── Errors ───────────────────────────────────────────────────────────
@@ -1052,6 +1054,7 @@ export function registerRemoteCommands(program: Command, io: RemoteIO = defaultR
     .command("send <card> [text...]")
     .description("Send a prompt to a card, delivered when its turn ends ('-' reads the text from stdin)")
     .option("--now", "interrupt the current turn and send at once")
+    .option("--conversation <id>", "send into one of the card's conversations, such as swift-otter, instead of Main")
     .option("--image <path>", "attach an image (PNG, JPEG, GIF or WebP; repeat for more)", collectImage, [] as string[])
     .option(
       "--file <path>",
@@ -1061,7 +1064,7 @@ export function registerRemoteCommands(program: Command, io: RemoteIO = defaultR
     )
     .option("--json", "output as JSON")
     .action(
-      run(async (ref: string, parts: string[], opts: { now?: boolean; image: string[]; file: string[]; json?: boolean }) => {
+      run(async (ref: string, parts: string[], opts: { now?: boolean; conversation?: string; image: string[]; file: string[]; json?: boolean }) => {
         const images = readImages(opts.image);
         const attachesOnly = (images.length > 0 || opts.file.length > 0) && parts.length === 0;
         let text = attachesOnly ? "" : await readText(parts, "text");
@@ -1073,6 +1076,7 @@ export function registerRemoteCommands(program: Command, io: RemoteIO = defaultR
         const mode = opts.now ? "now" : "queue";
         const body: RemotePromptRequest = { text, mode };
         if (images.length) body.images = images;
+        if (opts.conversation) body.conversation = opts.conversation;
         await withConflictHint(card.id, () => c.prompt(card.id, body));
         if (opts.json) return printJson({ ok: true, cardId: card.id, mode });
         println(

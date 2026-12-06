@@ -535,6 +535,14 @@ describe("kanban remote task / send / interrupt / resume", () => {
     ]);
   });
 
+  test("send goes into a conversation with --conversation", async () => {
+    const r = await run(["send", "card_2abcF", "--conversation", "swift-otter", "ok, do it"]);
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(state.prompts, [
+      { cardId: "card_2abcFIRST", text: "ok, do it", mode: "queue", conversation: "swift-otter" },
+    ]);
+  });
+
   test("send attaches images with --image, text optional", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kanban-remote-img-"));
     const png = join(dir, "shot.png");

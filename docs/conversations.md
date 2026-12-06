@@ -58,6 +58,8 @@ Run inside the card's session (`KANBAN_CARD_ID` names the card):
 
 `--card <card>` acts on another card.
 
+From outside the card (another agent, another machine), `kanban remote send <card> --conversation <id> "<text>"` sends a prompt into a conversation as the human would, header included.
+
 ## Storage
 
 The master that owns the card keeps an append-only log, `~/.kanban-code/conversations/<cardId>.jsonl`, one event per line:
