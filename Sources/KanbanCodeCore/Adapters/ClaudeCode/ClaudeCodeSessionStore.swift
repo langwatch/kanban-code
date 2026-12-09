@@ -30,18 +30,33 @@ public final class ClaudeCodeSessionStore: SessionStore, @unchecked Sendable {
         let oldSessionId = (sessionPath as NSString).lastPathComponent
             .replacingOccurrences(of: ".jsonl", with: "")
 
-        var lines: [String] = []
-        for try await line in handle.blockLines {
-            let replaced = line.replacingOccurrences(
-                of: "\"\(oldSessionId)\"",
-                with: "\"\(newSessionId)\""
-            )
-            lines.append(replaced)
+        // Streamed line by line: long-lived transcripts reach gigabytes.
+        let tmpPath = newPath + ".partial"
+        guard fileManager.createFile(atPath: tmpPath, contents: nil) else {
+            throw SessionStoreError.writeFailed(tmpPath)
         }
-
-        try lines.joined(separator: "\n").write(
-            toFile: newPath, atomically: true, encoding: .utf8
-        )
+        let out = try FileHandle(forWritingTo: URL(fileURLWithPath: tmpPath))
+        do {
+            var buffer = Data()
+            for try await line in handle.blockLines {
+                buffer.append(contentsOf: line.replacingOccurrences(
+                    of: "\"\(oldSessionId)\"",
+                    with: "\"\(newSessionId)\""
+                ).utf8)
+                buffer.append(0x0A)
+                if buffer.count >= 4 << 20 {
+                    try out.write(contentsOf: buffer)
+                    buffer.removeAll(keepingCapacity: true)
+                }
+            }
+            try out.write(contentsOf: buffer)
+            try out.close()
+            try fileManager.moveItem(atPath: tmpPath, toPath: newPath)
+        } catch {
+            try? out.close()
+            try? fileManager.removeItem(atPath: tmpPath)
+            throw error
+        }
 
         // Preserve the original file's mtime so the activity detector
         // doesn't treat the fork as "actively working" (10-second window).
@@ -576,11 +591,13 @@ public final class ClaudeCodeSessionStore: SessionStore, @unchecked Sendable {
 public enum SessionStoreError: Error, LocalizedError {
     case fileNotFound(String)
     case writeNotSupported
+    case writeFailed(String)
 
     public var errorDescription: String? {
         switch self {
         case .fileNotFound(let path): "Session file not found: \(path)"
         case .writeNotSupported: "This session store does not support writing sessions"
+        case .writeFailed(let path): "Could not write \(path)"
         }
     }
 }

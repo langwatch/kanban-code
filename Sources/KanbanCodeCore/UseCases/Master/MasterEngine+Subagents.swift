@@ -423,6 +423,10 @@ extension MasterEngine {
     /// runs from the project root. Returns the new card's id.
     @discardableResult
     public func forkCard(cardId: String, keepWorktree: Bool = false) async throws -> String {
+        if let owner = await ownerClient(forCard: cardId) {
+            // The transcript lives on the master that owns the card.
+            return try await owner.fork(cardId: cardId, keepWorktree: keepWorktree).id
+        }
         guard let link = store.state.links[cardId] else { throw MasterPeerError.unknownCard(cardId) }
         guard let sessionPath = link.sessionLink?.sessionPath else {
             throw MasterPeerError.failed("card \(cardId) has no conversation to fork")

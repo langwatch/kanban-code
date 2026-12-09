@@ -243,6 +243,7 @@ extension ContentView {
                 shouldFocusTerminal = true
             } catch {
                 KanbanCodeLog.error("fork", "Fork failed: \(error)")
+                store.dispatch(.setError("Fork failed: \(error.localizedDescription)"))
             }
         }
     }

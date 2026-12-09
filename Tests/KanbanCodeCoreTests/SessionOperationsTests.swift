@@ -39,6 +39,10 @@ struct SessionOperationsTests {
         let content = try String(contentsOfFile: newPath, encoding: .utf8)
         #expect(content.contains(newId))
         #expect(!content.contains("original-id"))
+        // Every line ends in a newline, so the next line Claude appends stays its own line.
+        #expect(content.hasSuffix("}\n"))
+        #expect(content.split(separator: "\n").count == 2)
+        #expect(!FileManager.default.fileExists(atPath: newPath + ".partial"))
     }
 
     @Test("Checkpoint truncates after given turn")
