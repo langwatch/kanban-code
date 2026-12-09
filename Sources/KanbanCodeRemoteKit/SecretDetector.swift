@@ -334,7 +334,7 @@ public enum SecretDetector {
 
     private static let placeholderWords = [
         "example", "your", "placeholder", "redacted", "dummy", "changeme", "sample", "fake",
-        "insert", "replace", "xxxx", "****", "....", "1234567", "abcdefg", "qwerty", "<", ">",
+        "insert", "replace", "xxxx", "****", "....", "1234567", "abcdefg", "qwerty",
     ]
 
     /// Documentation and template values: example words, masked runs, one
@@ -343,6 +343,7 @@ public enum SecretDetector {
     static func isPlaceholder(_ value: String, kind: String) -> Bool {
         let lower = value.lowercased()
         if placeholderWords.contains(where: { lower.contains($0) }) { return true }
+        if let open = value.firstIndex(of: "<"), value[open...].contains(">") { return true }
         if longestRepeatRun(value) >= 6 { return true }
         if vendorKinds.contains(kind), shannonEntropyBits(value) < 3.0 { return true }
         return false
@@ -786,12 +787,22 @@ public enum SecretDetector {
             return false
         }
         if value.contains(redactionMarker) || value.contains("{{vault:") { return false }
-        if value.contains(where: { "()[]{}<>".contains($0) }) { return false }
-        if let first = value.first, "-$%".contains(first) { return false }
+        if hasBracketPair(value) { return false }
+        if let first = value.first, "-%".contains(first) { return false }
+        if value.hasPrefix("${") || value.hasPrefix("$(") { return false }
         let c = charClasses(value)
         let other = n - c.lower - c.upper - c.digit
         let classes = [c.lower, c.upper, c.digit, other].filter { $0 > 0 }.count
         return classes >= 2
+    }
+
+    /// `f(x)`, `<your-pass>`, `{{name}}`: an opening bracket closed later on.
+    /// A lone `>` or `]` is just a symbol in a password.
+    private static func hasBracketPair(_ value: String) -> Bool {
+        for (open, close) in [("(", ")"), ("[", "]"), ("{", "}"), ("<", ">")] {
+            if let o = value.range(of: open), value[o.upperBound...].contains(close) { return true }
+        }
+        return false
     }
 
     nonisolated(unsafe) private static let rules: [Rule] = [

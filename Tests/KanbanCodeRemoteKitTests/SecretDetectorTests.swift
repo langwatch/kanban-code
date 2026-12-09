@@ -721,3 +721,13 @@ struct TypedPasswordTests {
         #expect(offers.map(\.value) == [Self.longPw])
     }
 }
+
+@Suite("a typed password that starts with a dollar sign")
+struct DollarPasswordTests {
+    @Test("Password: $... in a phone message is found and redacted")
+    func dollarPassword() {
+        let text = "Login for me \n\nPassword: $hjkvbn=Tr7>Plmqa3%@wxyz"
+        #expect(SecretDetector.findTyped(in: text).map(\.value) == ["$hjkvbn=Tr7>Plmqa3%@wxyz"])
+        #expect(!SecretDetector.redact(text).contains("Plmqa3"))
+    }
+}

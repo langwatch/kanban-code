@@ -665,7 +665,8 @@ public struct ScrubTargets: Sendable {
         roots += [home + "/Library/Caches/rush", home + "/.cache/rush"]
         let kanban = (try? FileManager.default.contentsOfDirectory(atPath: kanbanHome)) ?? []
         roots += kanban.filter { $0.hasPrefix("links.json") }.map { kanbanHome + "/" + $0 }
-        roots += ["human-messages", "logs", "channels", "chat-drafts", "peers", "context", "commands", "hook-events.jsonl"]
+        roots += ["human-messages", "logs", "channels", "chat-drafts", "conversations", "conversation-drafts", "side-chat",
+                  "queued-prompts.jsonl", "peers", "context", "commands", "hook-events.jsonl"]
             .map { kanbanHome + "/" + $0 }
         roots += extra.map { SyncHome.expand($0, home: home) }.filter { $0.hasPrefix("/") }
         return ScrubTargets(roots: roots, excluded: [kanbanHome + "/vault", kanbanHome + "/scrub", kanbanHome + "/scrub-backups"])

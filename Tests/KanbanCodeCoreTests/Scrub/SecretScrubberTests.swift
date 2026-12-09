@@ -393,6 +393,22 @@ struct SecretScrubberTests {
         #expect(try await f.vault.store.list().count == 1)
     }
 
+    @Test("conversations, their drafts, side chats and queued prompts are read")
+    func conversationStores() async throws {
+        let f = try await fixture()
+        defer { try? FileManager.default.removeItem(atPath: f.home) }
+        let kanban = f.home + "/.kanban-code"
+        let paths = ["conversations/card_a.jsonl", "conversation-drafts/card_a.json", "side-chat/card_a.jsonl", "queued-prompts.jsonl"]
+        for path in paths {
+            let full = kanban + "/" + path
+            try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try Data("{\"text\":\"a message long enough to be read\"}\n".utf8).write(to: URL(fileURLWithPath: full))
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: full)
+        }
+        let files = ScrubTargets.standard(home: f.home, kanbanHome: kanban).files().map(\.path)
+        for path in paths { #expect(files.contains { $0.hasSuffix("/" + path) }, "\(path)") }
+    }
+
     @Test("an extra path of the settings is read, with ~ as this machine's home")
     func extraPaths() async throws {
         let f = try await fixture()
