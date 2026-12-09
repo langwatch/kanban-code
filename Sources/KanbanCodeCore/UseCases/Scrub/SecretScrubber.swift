@@ -661,7 +661,11 @@ public struct ScrubTargets: Sendable {
         roots += ["sessions", "archived_sessions", "history.jsonl"].map { home + "/.codex/" + $0 }
         roots += ["drafts.json", "drafts.json.bak", "box-drafts"].map { home + "/.config/rush/" + $0 }
         let sessions = home + "/.config/rush/sessions"
-        roots += ((try? FileManager.default.contentsOfDirectory(atPath: sessions)) ?? []).map { "\(sessions)/\($0)/human.jsonl" }
+        // A session's own records, never its tmp/ (task outputs, gigabytes).
+        let sessionFiles = ["human.jsonl", "events.jsonl", "events.1.jsonl", "exchanges.jsonl", "catchup.json", "config.json"]
+        for id in (try? FileManager.default.contentsOfDirectory(atPath: sessions)) ?? [] {
+            roots += sessionFiles.map { "\(sessions)/\(id)/\($0)" }
+        }
         roots += [home + "/Library/Caches/rush", home + "/.cache/rush"]
         let kanban = (try? FileManager.default.contentsOfDirectory(atPath: kanbanHome)) ?? []
         roots += kanban.filter { $0.hasPrefix("links.json") }.map { kanbanHome + "/" + $0 }

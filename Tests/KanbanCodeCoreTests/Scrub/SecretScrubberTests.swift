@@ -393,12 +393,13 @@ struct SecretScrubberTests {
         #expect(try await f.vault.store.list().count == 1)
     }
 
-    @Test("conversations, their drafts, side chats and queued prompts are read")
+    @Test("conversations, their drafts, side chats, queued prompts and rush session records are read")
     func conversationStores() async throws {
         let f = try await fixture()
         defer { try? FileManager.default.removeItem(atPath: f.home) }
         let kanban = f.home + "/.kanban-code"
-        let paths = ["conversations/card_a.jsonl", "conversation-drafts/card_a.json", "side-chat/card_a.jsonl", "queued-prompts.jsonl"]
+        let paths = ["conversations/card_a.jsonl", "conversation-drafts/card_a.json", "side-chat/card_a.jsonl", "queued-prompts.jsonl",
+                     "../.config/rush/sessions/s1/events.jsonl", "../.config/rush/sessions/s1/config.json"]
         for path in paths {
             let full = kanban + "/" + path
             try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -406,7 +407,10 @@ struct SecretScrubberTests {
             try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: full)
         }
         let files = ScrubTargets.standard(home: f.home, kanbanHome: kanban).files().map(\.path)
-        for path in paths { #expect(files.contains { $0.hasSuffix("/" + path) }, "\(path)") }
+        for path in paths {
+            let tail = path.replacingOccurrences(of: "../", with: "")
+            #expect(files.contains { $0.hasSuffix("/" + tail) }, "\(path)")
+        }
     }
 
     @Test("an extra path of the settings is read, with ~ as this machine's home")
