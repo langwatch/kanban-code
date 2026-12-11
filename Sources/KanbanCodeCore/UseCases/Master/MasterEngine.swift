@@ -270,12 +270,10 @@ public final class MasterEngine {
                         model: effectiveModelOverride,
                         commandTemplate: commandTemplate,
                         service: resolvedService,
-                        human: humanPrompt
+                        human: humanPrompt,
+                        assistant: assistant
                     )
-                    let sessionLink = SessionLink(
-                        sessionId: sessionId,
-                        sessionPath: transcriptPath(cwd: cwd, sessionId: sessionId)
-                    )
+                    let sessionLink = rushSessionLink(assistant: assistant, cwd: cwd, sessionId: sessionId)
                     store.dispatch(.launchCompleted(cardId: cardId, tmuxName: name, sessionLink: sessionLink, worktreeLink: worktreeLink, isRemote: false))
                     completion?(nil)
                     return
@@ -299,14 +297,15 @@ public final class MasterEngine {
                         commandTemplate: nil,
                         service: resolvedService,
                         rush: machineRush,
-                        human: humanPrompt
+                        human: humanPrompt,
+                        assistant: assistant
                     )
                     await boxdSupervisor?.assignSession(name, to: preparation.machineName)
                     platform.markRemoteSessionReady(name, preparation.machineName)
                     let localCwd = BoxdLaunchPlanner.localPath(
                         ofRemote: preparation.remoteCwd, remoteRoot: preparation.remoteProjectPath,
                         localRoot: BoxdMachineSupervisor.repositoryRoot(of: projectPath))
-                    let sessionLink = SessionLink(sessionId: sessionId, sessionPath: transcriptPath(cwd: localCwd, sessionId: sessionId))
+                    let sessionLink = rushSessionLink(assistant: assistant, cwd: localCwd, sessionId: sessionId)
                     store.dispatch(.launchCompleted(cardId: cardId, tmuxName: name, sessionLink: sessionLink, worktreeLink: preparation.worktree, isRemote: true))
                     completion?(nil)
                     return
@@ -942,6 +941,13 @@ public final class MasterEngine {
                 if boxdPreparation == nil,
                    rushChoice(settings: settings, assistant: assistant, remote: isRemote, commandOverride: commandOverride) == .rush {
                     await killTmuxSessions(of: sessionId)
+                    // A Codex session on tmux is named after the card, not
+                    // its session id: it ends too, so the conversation runs
+                    // in one place only.
+                    if assistant != .claude, let previous = card.link.tmuxLink?.sessionName,
+                       !RushSessionName.isRush(previous) {
+                        try? await tmux.killSession(name: previous)
+                    }
                     let name = try await startOnRush(
                         cardId: cardId,
                         cwd: resumePath,
@@ -953,7 +959,8 @@ public final class MasterEngine {
                         skipPermissions: skipPermissions,
                         model: effectiveModelOverride,
                         commandTemplate: commandTemplate,
-                        service: resolvedService
+                        service: resolvedService,
+                        assistant: assistant
                     )
                     store.dispatch(.resumeCompleted(cardId: cardId, tmuxName: name, isRemote: false))
                     return
@@ -978,7 +985,8 @@ public final class MasterEngine {
                         model: effectiveModelOverride,
                         commandTemplate: nil,
                         service: resolvedService,
-                        rush: machineRush
+                        rush: machineRush,
+                        assistant: assistant
                     )
                     await boxdSupervisor?.assignSession(name, to: preparation.machineName)
                     platform.markRemoteSessionReady(name, preparation.machineName)
@@ -1073,8 +1081,8 @@ public final class MasterEngine {
             return nil
         }
         let template = settings?.commandTemplate(for: assistant, remote: true)
-        guard RushLaunchPlanner.wrapperCommand(template: template, service: service) == nil else {
-            KanbanCodeLog.info("rush", "Running on tmux on \(machineName): the command template or API service wraps claude")
+        guard RushLaunchPlanner.wrapperCommand(template: template, service: service, assistant: assistant) == nil else {
+            KanbanCodeLog.info("rush", "Running on tmux on \(machineName): the command template or API service wraps \(assistant.cliCommand)")
             return nil
         }
         return rush
@@ -1106,8 +1114,8 @@ public final class MasterEngine {
         return env
     }
 
-    /// Starts, or resumes, a card's Claude session on a rush host and
-    /// returns its session name (`rush-<id>`).
+    /// Starts, or resumes, a card's Claude or Codex session on a rush host
+    /// and returns its session name (`rush-<id>`).
     public func startOnRush(
         cardId: String,
         cwd: String,
@@ -1121,7 +1129,8 @@ public final class MasterEngine {
         commandTemplate: String?,
         service: APIService?,
         rush: RushCliAdapter? = nil,
-        human: Bool = false
+        human: Bool = false,
+        assistant: CodingAssistant = .claude
     ) async throws -> String {
         let imagePaths = images.compactMap { image -> String? in
             if let tempPath = image.tempPath { return tempPath }
@@ -1129,10 +1138,10 @@ public final class MasterEngine {
             return try? copy.saveToTemp()
         }
         let adapter = rush ?? tmux.rush
-        let wrapper = try RushLaunchPlanner.wrapperCommand(template: commandTemplate, service: service)
-            .map { try Self.writeRushWrapper(cardId: cardId, command: $0) }
+        let wrapper = try RushLaunchPlanner.wrapperCommand(template: commandTemplate, service: service, assistant: assistant)
+            .map { try Self.writeRushWrapper(cardId: cardId, command: $0, assistant: assistant) }
         let binary = RushLaunchPlanner.binary(
-            wrapper: wrapper, remote: adapter.isRemote, findExecutable: ShellCommand.findExecutable)
+            wrapper: wrapper, remote: adapter.isRemote, assistant: assistant, findExecutable: ShellCommand.findExecutable)
         let request = RushLaunchPlanner.request(
             cardId: cardId,
             cwd: cwd,
@@ -1145,7 +1154,8 @@ public final class MasterEngine {
             extraEnv: extraEnv,
             skipPermissions: skipPermissions,
             model: model ?? service?.modelFlag,
-            binary: binary
+            binary: binary,
+            assistant: assistant
         )
         let info = try await adapter.start(request, human: human)
         let name = RushSessionName.name(for: info)
@@ -1168,10 +1178,20 @@ public final class MasterEngine {
         "\(platform.claudeProjectsDirectory)/\(SessionFileMover.encodeProjectPath(cwd))/\(sessionId).jsonl"
     }
 
-    private static func writeRushWrapper(cardId: String, command: String) throws -> String {
+    /// The session a card started on rush gets. Codex names its own thread
+    /// and writes its rollout where it likes, so a Codex card has no path
+    /// yet: the reconciler moves the card onto the thread rush reports once
+    /// Codex starts it (`TmuxSession.rushSessionId`).
+    func rushSessionLink(assistant: CodingAssistant, cwd: String, sessionId: String) -> SessionLink {
+        assistant == .claude
+            ? SessionLink(sessionId: sessionId, sessionPath: transcriptPath(cwd: cwd, sessionId: sessionId))
+            : SessionLink(sessionId: sessionId, sessionPath: nil)
+    }
+
+    private static func writeRushWrapper(cardId: String, command: String, assistant: CodingAssistant) throws -> String {
         let dir = (NSHomeDirectory() as NSString).appendingPathComponent(".kanban-code/rush")
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let path = "\(dir)/\(cardId)-claude.sh"
+        let path = "\(dir)/\(cardId)-\(assistant.cliCommand).sh"
         try RushLaunchPlanner.wrapperScript(command: command).write(toFile: path, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
         return path

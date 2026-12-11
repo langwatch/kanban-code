@@ -9,8 +9,9 @@ import { Runtime, isRuntime } from "./runtime.js";
 /// repos, model), the scheduler (schedule, dailyPrompt) and the Slack bridge
 /// (slackChannel). Prompts live here so the whole agent is one config object.
 /// Where an agent's process runs: a tmux session named after the slug, or a
-/// rush host, which keeps several Claude accounts signed in and moves the
-/// session to another one when the current account runs low.
+/// rush host, which keeps several accounts signed in and moves the session
+/// to another one when the current account runs low. Claude and Codex agents
+/// run on either.
 export type AgentHost = "tmux" | "rush";
 
 export function isAgentHost(v: unknown): v is AgentHost {
@@ -22,7 +23,6 @@ export interface AgentConfig {
   /// Which agent CLI drives this agent. Optional; defaults to "claude".
   runtime?: Runtime;
   /// Where the agent runs, resolved from the agent's own `host` or the file's.
-  /// Rush hosts Claude only, so a Codex agent is always on tmux.
   host?: AgentHost;
   /// GitHub repos the agent works on, as "owner/name".
   repos: string[];
@@ -80,11 +80,7 @@ export function parseAgentsConfig(text: string): AgentsFile {
     if (a.host !== undefined && !isAgentHost(a.host)) {
       throw new Error(`agents[${i}] (${a.slug}) has invalid host ${JSON.stringify(a.host)} (expected "tmux" or "rush")`);
     }
-    let host: AgentHost = a.host ?? defaultHost;
-    if (host === "rush" && runtime !== "claude") {
-      if (a.host === "rush") warnings.push(`${a.slug}: host rush runs Claude only, so this ${runtime} agent stays on tmux`);
-      host = "tmux";
-    }
+    const host: AgentHost = a.host ?? defaultHost;
     const repos = Array.isArray(a.repos) ? a.repos : [];
     for (const r of repos) {
       if (typeof r !== "string" || !REPO_RE.test(r)) {

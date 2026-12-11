@@ -83,10 +83,30 @@ Feature: rush session runtime
 
     Examples:
       | case                                          |
-      | a Codex or Gemini card                        |
+      | a Gemini card                                 |
       | a card that runs on a remote machine          |
       | a launch with a command edited in the dialog  |
       | rush is not installed (an error says so)      |
+
+  Scenario: Launching a Codex card on rush
+    Given Settings > Assistants > Codex CLI > "Run sessions in" is "rush"
+    When I launch a Codex card with skipped permissions
+    Then Kanban Code runs "rush session start --agent codex --permission-mode full-access"
+    And it passes the absolute path of codex with "--binary"
+    # rush runs Codex read-only on any other mode, bypassPermissions included.
+
+  Scenario: A Codex card follows the thread its host runs
+    Given a Codex card running on rush host "rush-feda5de5"
+    When Codex starts a thread of its own id, or its TUI moves on to a new one
+    Then the card's session becomes that thread and links its rollout file
+    And the card keeps the session name "rush-feda5de5"
+
+  Scenario: Resuming a Codex card from tmux on rush
+    Given a Codex card on tmux whose session is the Codex thread <thread id>
+    And Codex CLI runs sessions in rush
+    When the card resumes
+    Then its tmux session is stopped
+    And rush runs "rush session start --agent codex --session-id <thread id> --resume --permission-mode full-access"
 
   Scenario: A command template wraps rush's Claude
     Given the Claude launch command is "langwatch ${cli_command}"

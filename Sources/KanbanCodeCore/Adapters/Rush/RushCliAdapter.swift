@@ -26,6 +26,9 @@ public struct RushSessionInfo: Decodable, Sendable, Equatable {
     public var needs: String?
     /// The model the hosted assistant runs, such as `claude-opus-5-5[1m]`.
     public var model: String?
+    /// The agent the host runs: claude, codex, ... Nil from an agtop that
+    /// ran Claude only.
+    public var kind: String?
     /// The plan usage limit the assistant stopped on, as rush last saw it.
     /// rush keeps it after it lifts: read it with `usageLimit(at:)`.
     public var limit: RemoteUsageLimit?
@@ -42,7 +45,7 @@ public struct RushSessionInfo: Decodable, Sendable, Equatable {
         self.queue = queue
     }
 
-    enum CodingKeys: String, CodingKey { case id, sessionId, cwd, name, state, alive, sleeping, queue, hostPid, claudePid, meta, needs, model, limit }
+    enum CodingKeys: String, CodingKey { case id, sessionId, cwd, name, state, alive, sleeping, queue, hostPid, claudePid, meta, needs, model, limit, kind }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -59,6 +62,7 @@ public struct RushSessionInfo: Decodable, Sendable, Equatable {
         meta = try? c.decodeIfPresent([String: String].self, forKey: .meta)
         needs = try? c.decodeIfPresent(String.self, forKey: .needs)
         model = try? c.decodeIfPresent(String.self, forKey: .model)
+        kind = try? c.decodeIfPresent(String.self, forKey: .kind)
         limit = (try? c.decodeIfPresent(RushLimit.self, forKey: .limit))?.remote
     }
 
@@ -75,6 +79,13 @@ public struct RushSessionInfo: Decodable, Sendable, Equatable {
 
     /// What the session waits on, while it is blocked.
     public var blockedOn: String? { alive && state == "blocked" ? needs : nil }
+
+    /// The conversation the host runs now when its agent names its own
+    /// (see `TmuxSession.rushSessionId`); nil for Claude.
+    public var ownConversationId: String? {
+        guard let kind, kind != "claude", !sessionId.isEmpty else { return nil }
+        return sessionId
+    }
 
     /// Claude is running a turn or waiting on a permission answer.
     public var isBusy: Bool { alive && (state == "working" || state == "blocked" || state == "starting") }
@@ -99,8 +110,10 @@ private struct RushLimit: Decodable {
     }
 }
 
-/// What `rush session start` needs to run a card's Claude session.
+/// What `rush session start` needs to run a card's assistant session.
 public struct RushStartRequest: Sendable, Equatable {
+    /// The agent rush runs (`--agent`): claude or codex.
+    public var agent: String
     public var cwd: String
     public var sessionId: String
     public var resume: Bool
@@ -110,11 +123,12 @@ public struct RushStartRequest: Sendable, Equatable {
     public var env: [String: String]
     public var model: String?
     public var permissionMode: String?
-    /// Runs in place of `claude`.
+    /// Runs in place of the agent's CLI (`claude`, `codex`).
     public var binary: String?
     public var meta: [String: String]
 
     public init(
+        agent: String = "claude",
         cwd: String,
         sessionId: String,
         resume: Bool,
@@ -127,6 +141,7 @@ public struct RushStartRequest: Sendable, Equatable {
         binary: String? = nil,
         meta: [String: String] = [:]
     ) {
+        self.agent = agent
         self.cwd = cwd
         self.sessionId = sessionId
         self.resume = resume
@@ -239,13 +254,14 @@ public final class RushCliAdapter: @unchecked Sendable {
 
     /// Arguments for `rush session start`, the prompt already written to
     /// `promptFile` (`-` for stdin).
-    /// rush runs other agents too, so it is told the agent is Claude Code.
+    /// rush runs several agents, so it is told which one (`request.agent`).
+    /// agtop, from before the rename, runs Claude only and takes no `--agent`.
     /// `human` marks the first prompt as typed by the human, for a rush
     /// that keeps that record.
     public static func startArguments(_ request: RushStartRequest, promptFile: String?, rush: Bool = false,
                                       human: Bool = false) -> [String] {
         var args = ["session", "start", "--cwd", request.cwd, "--session-id", request.sessionId]
-        if rush { args += ["--agent", "claude"] }
+        if rush { args += ["--agent", request.agent] }
         if request.resume { args.append("--resume") }
         if let name = request.name, !name.isEmpty { args += ["--name", name] }
         if let promptFile {
@@ -271,11 +287,15 @@ public final class RushCliAdapter: @unchecked Sendable {
         if case .failed = directory {
             throw RushCommandFailed(arguments: ["start"], message: SessionDirectory.missingMessage(request.cwd, outcome: directory))
         }
+        let isRush = resolvedExecutable().map(Self.isRush) ?? false
+        if !isRush, request.agent != "claude" {
+            throw RushCommandFailed(arguments: ["start"], message: "agtop runs Claude Code only; update to rush to run \(request.agent)")
+        }
         request.imagePaths = try await machinePaths(of: request.imagePaths)
         let prompt = request.prompt.flatMap { $0.isEmpty ? nil : $0 }
         let marksHuman = human && prompt != nil ? await supportsHumanRecord() : false
         let args = Self.startArguments(
-            request, promptFile: prompt == nil ? nil : "-", rush: resolvedExecutable().map(Self.isRush) ?? false,
+            request, promptFile: prompt == nil ? nil : "-", rush: isRush,
             human: marksHuman)
         let result = try await exec(args, stdin: prompt, timeout: 60)
         guard result.succeeded else {

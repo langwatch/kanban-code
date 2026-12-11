@@ -21,6 +21,7 @@ import {
   rushAgentEnv,
   rushDeliveryProblem,
   RushHostInfo,
+  rushFullAccessMode,
   rushStartArgs,
 } from "./agents/rush-host.js";
 import type { RemoteCard, RemoteTaskRequest } from "./remote-client.js";
@@ -194,6 +195,15 @@ describe("a rush host the CLI starts itself", () => {
   test("as root it runs Claude as in a sandbox, so skipped permissions are accepted", () => {
     assert.deepEqual(rushAgentEnv({ KANBAN_SLUG: "s" }, 0), { IS_SANDBOX: "1", KANBAN_SLUG: "s" });
     assert.deepEqual(rushAgentEnv({ KANBAN_SLUG: "s" }, 501), { KANBAN_SLUG: "s" });
+  });
+
+  test("the agent kind and its full-access mode go to rush", () => {
+    const base = { cwd: "/w", sessionId: "s", resume: false, name: "n", env: {}, meta: {} };
+    assert.deepEqual(rushStartArgs(base).slice(0, 4), ["session", "start", "--agent", "claude"]);
+    const codex = rushStartArgs({ ...base, agent: "codex", permissionMode: rushFullAccessMode("codex") });
+    assert.equal(codex[codex.indexOf("--agent") + 1], "codex");
+    assert.equal(codex[codex.indexOf("--permission-mode") + 1], "full-access");
+    assert.equal(rushFullAccessMode("claude"), "bypassPermissions");
   });
 
   test("a first message goes in on stdin as the host starts", () => {

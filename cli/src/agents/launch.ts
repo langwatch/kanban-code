@@ -15,6 +15,7 @@ import {
   rushHostId,
   rushHostInPlace,
   rushSessionNameFor,
+  rushFullAccessMode,
   rushStartArgs,
   startRushHost,
   stopRushHost,
@@ -226,7 +227,8 @@ export function ensureRushAgentSession(
         resume,
         name: identity.slug,
         model: opts.model,
-        permissionMode: skipPerms ? "bypassPermissions" : undefined,
+        agent: identity.runtime,
+        permissionMode: skipPerms ? rushFullAccessMode(identity.runtime) : undefined,
         binary: opts.bin,
         env: rushAgentEnv({
           ...(opts.env ?? {}),

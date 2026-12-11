@@ -65,9 +65,33 @@ public enum CardReconciler {
         return out
     }
 
+    /// Cards on a rush host whose agent names its own conversation (Codex)
+    /// move onto the conversation the host runs now: the thread Codex
+    /// started for a fresh card, or the one its TUI moved on to. Claude
+    /// hosts report none (`TmuxSession.rushSessionId`), so their cards keep
+    /// the session they have.
+    public static func followRushConversations(_ links: [Link], snapshot: DiscoverySnapshot) -> [Link] {
+        var current: [String: String] = [:]
+        for session in snapshot.tmuxSessions {
+            if let id = session.rushSessionId, RushSessionName.isRush(session.name) { current[session.name] = id }
+        }
+        guard !current.isEmpty else { return links }
+        let pathById = Dictionary(snapshot.sessions.map { ($0.id, $0.jsonlPath) }, uniquingKeysWith: { a, _ in a })
+        return links.map { link in
+            guard let name = link.tmuxLink?.sessionName, let sessionId = current[name],
+                  link.sessionLink?.sessionId != sessionId, !link.manuallyArchived else { return link }
+            if let local = snapshot.localMachineId, let owner = link.ownerMachine, owner != local { return link }
+            KanbanCodeLog.info("reconciler", "rush host \(name) runs conversation \(sessionId.prefix(8)) now: card \(link.id.prefix(12)) follows it")
+            var moved = link
+            moved.sessionLink = SessionLink(sessionId: sessionId, sessionPath: pathById[sessionId] ?? nil)
+            return moved
+        }
+    }
+
     /// Reconcile existing cards with discovered resources.
     /// Returns the merged list of links (some updated, some new, some with cleared links).
     public static func reconcile(existing: [Link], snapshot: DiscoverySnapshot) -> [Link] {
+        let existing = followRushConversations(existing, snapshot: snapshot)
         var linksById: [String: Link] = [:]
         for link in existing {
             linksById[link.id] = link
@@ -419,8 +443,13 @@ public enum CardReconciler {
                 // that card only, and only when the card has no session (a
                 // resume in flight names it in its own time).
                 if let rushId = RushSessionName.rushId(fromName: sess.name) {
+                    // A Codex host keeps the id it started with while the
+                    // conversation it runs takes Codex's own id.
                     guard let (cardId, link) = linksById.first(where: {
-                        $0.value.sessionLink.map { RushSessionName.rushId(sessionId: $0.sessionId) } == rushId
+                        $0.value.sessionLink.map {
+                            RushSessionName.rushId(sessionId: $0.sessionId) == rushId
+                                || (sess.rushSessionId != nil && $0.sessionId == sess.rushSessionId)
+                        } == true
                     }), link.tmuxLink == nil else { continue }
                     var linked = link
                     linked.tmuxLink = TmuxLink(sessionName: sess.name)

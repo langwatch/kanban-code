@@ -255,7 +255,7 @@ struct AssistantsSettingsView: View {
     @State private var savedCommands: [String: AssistantCommandTemplate] = [:]
     @State private var remoteClaudeToken = ""
     @State private var remoteTokenSaveTask: Task<Void, Never>?
-    @State private var claudeRuntime: SessionRuntime = .tmux
+    @State private var runtimes: [CodingAssistant: SessionRuntime] = [:]
     @State private var rushInstalled = RushCliAdapter.findExecutable() != nil
 
     var body: some View {
@@ -388,8 +388,10 @@ struct AssistantsSettingsView: View {
                     .foregroundStyle(.blue)
 
                     launchCommandRows(for: assistant)
+                    if assistant.rushAgent != nil {
+                        runtimeRows(for: assistant)
+                    }
                     if assistant == .claude {
-                        runtimeRows
                         remoteLoginRows
                     }
                 } header: {
@@ -451,31 +453,40 @@ struct AssistantsSettingsView: View {
 
     // MARK: - Runtime
 
+    private func runtimeBinding(for assistant: CodingAssistant) -> Binding<SessionRuntime> {
+        Binding(
+            get: { runtimes[assistant] ?? .tmux },
+            set: { runtime in
+                guard runtimes[assistant] != runtime else { return }
+                runtimes[assistant] = runtime
+                saveRuntime(runtime, for: assistant)
+            })
+    }
+
     @ViewBuilder
-    private var runtimeRows: some View {
+    private func runtimeRows(for assistant: CodingAssistant) -> some View {
+        let runtime = runtimes[assistant] ?? .tmux
         VStack(alignment: .leading, spacing: 4) {
-            Picker("Run sessions in", selection: $claudeRuntime) {
+            Picker("Run sessions in", selection: runtimeBinding(for: assistant)) {
                 ForEach(SessionRuntime.allCases, id: \.self) { runtime in
                     Text(runtime.displayName).tag(runtime)
                 }
             }
-            .onChange(of: claudeRuntime) { saveRuntime() }
-            Text(rushInstalled || claudeRuntime == .tmux
+            Text(rushInstalled || runtime == .tmux
                 ? "rush keeps each session running in the background and shows it in the card's terminal. Cards on an ssh machine run on rush there when the machine has it. Custom commands and boxd cards run on tmux. Applies to new launches and resumes."
                 : "rush is not installed. Install it with `go install github.com/0xdeafcafe/rush/cmd/rush@latest`, sessions run on tmux until then.")
                 .font(.caption)
-                .foregroundStyle(rushInstalled || claudeRuntime == .tmux ? .tertiary : .secondary)
+                .foregroundStyle(rushInstalled || runtime == .tmux ? .tertiary : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func saveRuntime() {
+    private func saveRuntime(_ runtime: SessionRuntime, for assistant: CodingAssistant) {
         guard commandsLoaded else { return }
-        let runtime = claudeRuntime
         Task {
             var settings = (try? await settingsStore.read()) ?? Settings()
-            guard settings.runtime(for: .claude) != runtime else { return }
-            settings.assistantRuntimes[CodingAssistant.claude.rawValue] = runtime == .tmux ? nil : runtime
+            guard settings.runtime(for: assistant) != runtime else { return }
+            settings.assistantRuntimes[assistant.rawValue] = runtime == .tmux ? nil : runtime
             try? await settingsStore.write(settings)
             NotificationCenter.default.post(name: .kanbanCodeSettingsChanged, object: nil)
         }
@@ -589,7 +600,7 @@ struct AssistantsSettingsView: View {
         assistantCommands = settings.assistantCommands
         savedCommands = settings.assistantCommands
         remoteClaudeToken = settings.boxd?.claudeOAuthToken ?? ""
-        claudeRuntime = settings.runtime(for: .claude)
+        runtimes = Dictionary(uniqueKeysWithValues: CodingAssistant.allCases.map { ($0, settings.runtime(for: $0)) })
         commandsLoaded = true
     }
 

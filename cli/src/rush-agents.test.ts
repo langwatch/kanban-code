@@ -92,14 +92,13 @@ describe("agents.yaml host", () => {
     assert.equal(f.agents[1].host, "tmux");
   });
 
-  test("a Codex agent stays on tmux, with a warning when it asked for rush", () => {
+  test("a Codex agent runs on rush like a Claude one", () => {
     const f = parseAgentsConfig(
-      `host: rush\nagents:\n  - slug: a\n    runtime: codex\n    repos: []\n  - slug: b\n    runtime: codex\n    host: rush\n    repos: []\n`
+      `host: rush\nagents:\n  - slug: a\n    runtime: codex\n    repos: []\n  - slug: b\n    runtime: codex\n    host: tmux\n    repos: []\n`
     );
-    assert.equal(f.agents[0].host, "tmux");
+    assert.equal(f.agents[0].host, "rush");
     assert.equal(f.agents[1].host, "tmux");
-    assert.equal(f.warnings.length, 1);
-    assert.match(f.warnings[0], /^b: host rush runs Claude only/);
+    assert.equal(f.warnings.length, 0);
   });
 
   test("an unknown host is refused", () => {
@@ -219,6 +218,27 @@ describe("agents on rush hosts", { skip: !hasTmux() }, () => {
     assert.equal(card.sessionLink?.sessionId, identity.sessionId);
     assert.equal(card.worktreeLink?.path, workspace);
     assert.equal(agentSessionName(slug), `rush-${hostId}`);
+  });
+
+  test("a Codex agent starts codex on its rush host with full access", () => {
+    const codexIdentity = agentIdentity(slug, "codex", "rush");
+    const codexHome = join(root, "codex");
+    mkdirSync(codexHome, { recursive: true });
+    const savedCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = codexHome;
+    try {
+      const result = ensureAgentSession(codexIdentity, { cwd: workspace });
+      assert.equal(result.action, "launched");
+      const [start] = starts();
+      const at = (flag: string) => start.args[start.args.indexOf(flag) + 1];
+      assert.equal(at("--agent"), "codex");
+      // rush runs codex read-only on any other mode, bypassPermissions included.
+      assert.equal(at("--permission-mode"), "full-access");
+      assert.equal(result.card.assistant, "codex");
+    } finally {
+      if (savedCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = savedCodexHome;
+    }
   });
 
   test("a first message is handed to rush on stdin as the host starts", () => {

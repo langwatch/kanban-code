@@ -44,11 +44,11 @@ Point the CLI at it with `--config` or `KANBAN_AGENTS_CONFIG`.
 `tmux` (the default) runs `claude` in a tmux session named after the slug.
 
 `rush` runs the agent on a [rush](https://github.com/0xdeafcafe/rush) host
-started with `rush session start --agent claude`. Rush keeps several Claude
-accounts signed in and moves the session to another one when the current account
-runs low, so a fleet on one box does not stop on a single logout or empty plan.
-Rush runs Claude only: a `runtime: codex` agent stays on tmux and the CLI prints a
-warning if it asked for rush.
+started with `rush session start --agent claude` (or `--agent codex` for a
+`runtime: codex` agent, with `--permission-mode full-access` when permissions
+are skipped). Rush keeps several accounts signed in and moves the session to
+another one when the current account runs low, so a fleet on one box does not
+stop on a single logout or empty plan.
 
 - The host id is the first eight hex digits of the agent's session id, and the
   card's session name is `rush-<host id>`. `kanban send`, `interrupt`,

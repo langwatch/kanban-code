@@ -88,6 +88,10 @@ struct RushTests {
         #expect(settings.runtime(for: .claude) == .rush)
         #expect(settings.runtime(for: .gemini) == .tmux)
         #expect(settings.runtime(for: .codex) == .tmux)
+        let codexOnRush = try JSONDecoder().decode(Settings.self, from: Data(#"{"assistantRuntimes":{"codex":"agtop","gemini":"agtop"}}"#.utf8))
+        #expect(codexOnRush.runtime(for: .codex) == .rush)
+        // Gemini does not run on rush, whatever the settings say.
+        #expect(codexOnRush.runtime(for: .gemini) == .tmux)
         #expect(Settings().runtime(for: .claude) == .tmux)
 
         let encoded = try JSONEncoder().encode(settings)
@@ -119,7 +123,9 @@ struct RushTests {
         }
         #expect(choice() == .rush)
         #expect(choice(runtime: .tmux) == .tmux)
-        #expect(choice(.codex) == .fallback(.notClaude))
+        #expect(choice(.codex) == .rush)
+        #expect(choice(.gemini) == .fallback(.unsupportedAssistant))
+        #expect(choice(.codex, remote: true) == .fallback(.remote))
         #expect(choice(remote: true) == .fallback(.remote))
         #expect(choice(override: "claude --foo") == .fallback(.commandOverride))
         #expect(choice(override: "  ") == .rush)
@@ -134,6 +140,36 @@ struct RushTests {
         let service = APIService(name: "Ollama", assistant: .claude, launcherPrefix: "ollama launch")
         #expect(RushLaunchPlanner.wrapperCommand(template: nil, service: service) == "ollama launch claude --")
         #expect(RushLaunchPlanner.wrapperScript(command: "langwatch claude") == "#!/bin/sh\nexec langwatch claude \"$@\"\n")
+        // A Codex card wraps codex.
+        #expect(RushLaunchPlanner.wrapperCommand(template: nil, service: nil, assistant: .codex) == nil)
+        #expect(RushLaunchPlanner.wrapperCommand(template: "langwatch ${cli_command}", service: nil, assistant: .codex) == "langwatch codex")
+    }
+
+    @Test("A Codex card starts codex on rush with full access")
+    func codexRequest() {
+        let found: (String) -> String? = { $0 == "codex" ? "/usr/bin/codex" : nil }
+        let binary = RushLaunchPlanner.binary(wrapper: nil, remote: false, assistant: .codex, findExecutable: found)
+        #expect(binary == "/usr/bin/codex")
+        let request = RushLaunchPlanner.request(
+            cardId: "card_1", cwd: "/repo", sessionId: "01a266f4-2ccb-7663-a9b9-18f3504a38e2", resume: true, name: "Video",
+            prompt: nil, imagePaths: [], extraEnv: [:], skipPermissions: true, model: nil, binary: binary,
+            assistant: .codex)
+        #expect(request.agent == "codex")
+        // rush runs codex read-only on any other mode, bypassPermissions included.
+        #expect(request.permissionMode == "full-access")
+        #expect(RushCliAdapter.startArguments(request, promptFile: nil, rush: true) == [
+            "session", "start", "--cwd", "/repo", "--session-id", "01a266f4-2ccb-7663-a9b9-18f3504a38e2",
+            "--agent", "codex", "--resume", "--name", "Video", "--env", "KANBAN_CARD_ID=card_1",
+            "--permission-mode", "full-access", "--binary", "/usr/bin/codex",
+            "--meta", "kanban_card=card_1", "--meta", "kanban_session=rush-01a266f4", "--json",
+        ])
+        // Asking first maps to rush's own default.
+        let asking = RushLaunchPlanner.request(
+            cardId: "card_1", cwd: "/repo", sessionId: "sid", resume: false, name: nil, prompt: nil, imagePaths: [],
+            extraEnv: [:], skipPermissions: false, model: nil, binary: nil, assistant: .codex)
+        #expect(asking.permissionMode == nil)
+        #expect(CodingAssistant.claude.rushFullAccessMode == "bypassPermissions")
+        #expect(CodingAssistant.gemini.rushAgent == nil)
     }
 
     @Test("The start request carries the card id and the permission mode")
@@ -311,6 +347,56 @@ struct RushTests {
         defer { agtop.cleanup() }
         _ = try await agtop.adapter().start(RushStartRequest(cwd: "/repo", sessionId: "0a1b2c3d-1111-2222-3333-444455556666", resume: false))
         #expect(agtop.calls().contains("ARGS session start --cwd /repo --session-id 0a1b2c3d-1111-2222-3333-444455556666 --json"))
+    }
+
+    @Test("rush is told when the agent is Codex; agtop, which runs Claude only, refuses it")
+    func rushStartNamesCodex() async throws {
+        let rush = try FakeRush(name: "rush")
+        defer { rush.cleanup() }
+        _ = try await rush.adapter().start(RushStartRequest(agent: "codex", cwd: "/repo", sessionId: "0a1b2c3d-1111-2222-3333-444455556666", resume: false))
+        #expect(rush.calls().contains("ARGS session start --cwd /repo --session-id 0a1b2c3d-1111-2222-3333-444455556666 --agent codex --json"))
+        let agtop = try FakeRush(name: "agtop")
+        defer { agtop.cleanup() }
+        await #expect(throws: RushCommandFailed.self) {
+            _ = try await agtop.adapter().start(RushStartRequest(agent: "codex", cwd: "/repo", sessionId: "0a1b2c3d-1111-2222-3333-444455556666", resume: false))
+        }
+        #expect(!agtop.calls().contains("session start"))
+    }
+
+    @Test("A Codex host reports the conversation it runs, a Claude host does not")
+    func ownConversationId() throws {
+        let codex = try JSONDecoder().decode(RushSessionInfo.self, from: Data(#"{"id":"feda5de5","sessionId":"01a266f4-2ccb-7663-a9b9-18f3504a38e2","kind":"codex"}"#.utf8))
+        #expect(codex.kind == "codex")
+        #expect(codex.ownConversationId == "01a266f4-2ccb-7663-a9b9-18f3504a38e2")
+        let claude = try JSONDecoder().decode(RushSessionInfo.self, from: Data(#"{"id":"ed3d7731","sessionId":"ed3d7731-b17d-4d9d-a485-00834488cd58","kind":"claude"}"#.utf8))
+        #expect(claude.ownConversationId == nil)
+        let agtop = try JSONDecoder().decode(RushSessionInfo.self, from: Data(#"{"id":"ed3d7731","sessionId":"ed3d7731-b17d-4d9d-a485-00834488cd58"}"#.utf8))
+        #expect(agtop.ownConversationId == nil)
+    }
+
+    @Test("A Codex card follows the thread its rush host runs now")
+    func followRushConversation() {
+        var codexCard = Link(id: "card_codex", assistant: .codex)
+        codexCard.tmuxLink = TmuxLink(sessionName: "rush-feda5de5")
+        codexCard.sessionLink = SessionLink(sessionId: "feda5de5-bf56-42e1-8573-0d46d4d30f99")
+        var claudeCard = Link(id: "card_claude")
+        claudeCard.tmuxLink = TmuxLink(sessionName: "rush-ed3d7731")
+        claudeCard.sessionLink = SessionLink(sessionId: "ed3d7731-b17d-4d9d-a485-00834488cd58", sessionPath: "/c.jsonl")
+        let thread = "01a266f4-2ccb-7663-a9b9-18f3504a38e2"
+        let snapshot = CardReconciler.DiscoverySnapshot(
+            sessions: [Session(id: thread, jsonlPath: "/root/.codex/sessions/rollout-\(thread).jsonl", assistant: .codex)],
+            tmuxSessions: [
+                TmuxSession(name: "rush-feda5de5", path: "/w", rushSessionId: thread),
+                TmuxSession(name: "rush-ed3d7731", path: "/w"),
+            ],
+            didScanTmux: true)
+        let links = CardReconciler.reconcile(existing: [codexCard, claudeCard], snapshot: snapshot)
+        let codex = links.first { $0.id == "card_codex" }
+        #expect(codex?.sessionLink?.sessionId == thread)
+        #expect(codex?.sessionLink?.sessionPath == "/root/.codex/sessions/rollout-\(thread).jsonl")
+        #expect(codex?.tmuxLink?.sessionName == "rush-feda5de5")
+        let claude = links.first { $0.id == "card_claude" }
+        #expect(claude?.sessionLink == claudeCard.sessionLink)
     }
 
     @Test("rush opens one session without --solo, agtop with it")

@@ -709,7 +709,8 @@ program
         // and only then is it worth a word: a session with no name is still
         // a working session, but an operator looking for it by name will not
         // find it.
-        const wantsName = !!runtimeSpec(a.launch.identity.runtime).nameCommand;
+        // A rush host takes its name at start, whatever the runtime.
+        const wantsName = a.launch.identity.host !== "rush" && !!runtimeSpec(a.launch.identity.runtime).nameCommand;
         const nameNote =
           wantsName && a.launch.action !== "noop-running" && !a.launch.named
             ? " (unnamed)"

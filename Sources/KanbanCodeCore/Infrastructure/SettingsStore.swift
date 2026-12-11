@@ -186,10 +186,10 @@ public struct Settings: Codable, Sendable {
     /// The launch command template of an assistant, or nil when the user did
     /// not set one. A blank template and the bare placeholder both mean "run
     /// the command as it is built", so both read as nil.
-    /// What runs the main session of a new or resumed card. Only Claude can
-    /// run in rush.
+    /// What runs the main session of a new or resumed card. Only Claude and
+    /// Codex can run in rush.
     public func runtime(for assistant: CodingAssistant) -> SessionRuntime {
-        guard assistant == .claude else { return .tmux }
+        guard assistant.rushAgent != nil else { return .tmux }
         return assistantRuntimes[assistant.rawValue] ?? .tmux
     }
 

@@ -100,10 +100,11 @@ Feature: Headless agent session reconciliation (CLI)
     # Rush keeps several Claude accounts signed in and moves a session to
     # another one when the current account runs low.
 
-  Scenario: A Codex agent asked to run on rush stays on tmux
+  Scenario: A Codex agent runs on rush
     Given an agent with runtime codex and "host: rush"
-    When the config is parsed
-    Then the agent runs on tmux and a warning names it
+    When the reconciler runs for a new agent
+    Then it runs "rush session start --agent codex ... --permission-mode full-access"
+    # rush runs Codex read-only on any other mode.
 
   Scenario: A rush host that is running or resting is never restarted
     Given the agent's rush host is running, or resting after its turn

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { findRush, rushIdFromSessionName } from "../data.js";
 import { ensureSessionDir, isMissingCwdError, missingSessionDirMessage } from "../git.js";
+import type { Runtime } from "./runtime.js";
 
 /// Agents on a rush host are found by these host metas: the session name the
 /// card uses, and the slug of the agent that owns the host.
@@ -140,7 +141,16 @@ export function rushAgentEnv(
   return uid === 0 ? { IS_SANDBOX: "1", ...base } : { ...base };
 }
 
+/// The `--permission-mode` that lets an agent run without asking. rush takes
+/// Claude's own mode name for Claude; for Codex it knows read-only, auto and
+/// full-access, and only full-access can write.
+export function rushFullAccessMode(agent: Runtime): string {
+  return agent === "codex" ? "full-access" : "bypassPermissions";
+}
+
 export interface RushStartOptions {
+  /// The agent rush runs. Default claude.
+  agent?: Runtime;
   cwd: string;
   sessionId: string;
   resume: boolean;
@@ -154,9 +164,9 @@ export interface RushStartOptions {
   prompt?: string;
 }
 
-/// The argv of `rush session start` for a Claude agent.
+/// The argv of `rush session start` for a Claude or Codex agent.
 export function rushStartArgs(o: RushStartOptions): string[] {
-  const args = ["session", "start", "--agent", "claude", "--cwd", o.cwd, "--session-id", o.sessionId];
+  const args = ["session", "start", "--agent", o.agent ?? "claude", "--cwd", o.cwd, "--session-id", o.sessionId];
   if (o.resume) args.push("--resume");
   args.push("--name", o.name);
   if (o.permissionMode) args.push("--permission-mode", o.permissionMode);

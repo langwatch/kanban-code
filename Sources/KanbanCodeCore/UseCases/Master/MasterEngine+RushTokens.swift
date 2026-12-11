@@ -66,15 +66,23 @@ extension MasterEngine {
     /// rush also saves as the environment it wakes the host with.
     func refreshRushToken(cardId: String, host: RushSessionInfo, refresh: RushTokenKeeper.Refresh) async {
         guard let link = store.state.links[cardId] else { return }
+        let assistant: CodingAssistant = link.effectiveAssistant.rushAgent == nil ? .claude : link.effectiveAssistant
+        // A start on the conversation id reaches this host only while the
+        // host still has that id: a Codex host that moved on to a thread of
+        // its own would get a second host next to it.
+        guard assistant == .claude || RushSessionName.rushId(sessionId: host.sessionId) == host.id else {
+            KanbanCodeLog.info("rush", "Not restarting \(RushSessionName.name(for: host)) of card=\(cardId.prefix(12)) for a session token: it runs conversation \(host.sessionId.prefix(8))")
+            return
+        }
         KanbanCodeLog.info("rush", "Restarting resting \(RushSessionName.name(for: host)) of card=\(cardId.prefix(12)) for a session token")
         do {
             if refresh == .stopThenStart { try await tmux.rush.stop(id: host.id) }
             let settings = try? await settingsStore.read()
-            let serviceId = link.apiServiceId ?? settings?.defaultAPIServiceIds[CodingAssistant.claude.rawValue]
-            let service = serviceId.flatMap { id in settings?.apiServices.first { $0.id == id && $0.assistant == .claude } }
+            let serviceId = link.apiServiceId ?? settings?.defaultAPIServiceIds[assistant.rawValue]
+            let service = serviceId.flatMap { id in settings?.apiServices.first { $0.id == id && $0.assistant == assistant } }
             let env = await sessionEnvironment(
                 cardId: cardId, base: [:], service: service,
-                parentCardId: link.parentCardId, assistant: .claude, isRemote: false)
+                parentCardId: link.parentCardId, assistant: assistant, isRemote: false)
             _ = try await startOnRush(
                 cardId: cardId,
                 cwd: host.cwd,
@@ -85,8 +93,9 @@ extension MasterEngine {
                 extraEnv: env,
                 skipPermissions: platform.skipPermissions(),
                 model: nil,
-                commandTemplate: settings?.commandTemplate(for: .claude, remote: false),
-                service: service
+                commandTemplate: settings?.commandTemplate(for: assistant, remote: false),
+                service: service,
+                assistant: assistant
             )
         } catch {
             KanbanCodeLog.warn("rush", "Could not restart \(host.id) for a session token: \(error.localizedDescription)")
