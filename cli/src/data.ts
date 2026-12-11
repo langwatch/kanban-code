@@ -730,6 +730,33 @@ export function findCodexRollout(cwd: string): string | undefined {
   return best?.path;
 }
 
+/// Locate the Codex rollout of thread `sessionId`. Codex names each rollout
+/// `rollout-<time>-<thread id>.jsonl`, under day folders of ~/.codex/sessions.
+export function findCodexRolloutById(sessionId: string): string | undefined {
+  const base = join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions");
+  if (!sessionId || !existsSync(base)) return undefined;
+  const suffix = `-${sessionId}.jsonl`;
+  const walk = (dir: string): string | undefined => {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return undefined;
+    }
+    for (const e of entries) {
+      const full = join(dir, e.name);
+      if (e.isDirectory()) {
+        const found = walk(full);
+        if (found) return found;
+      } else if (e.name.startsWith("rollout-") && e.name.endsWith(suffix)) {
+        return full;
+      }
+    }
+    return undefined;
+  };
+  return walk(base);
+}
+
 /// Locate a Claude session transcript by scanning ~/.claude/projects/<dir>/.
 /// Encoding-independent: finds <sessionId>.jsonl wherever Claude placed it.
 export function findSessionJsonl(sessionId: string): string | undefined {

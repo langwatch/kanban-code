@@ -18,7 +18,7 @@ import { parseAgentsConfig } from "./agents/config.js";
 import { agentIdentity } from "./agents/identity.js";
 import { ensureAgentSession, nameStartedSession } from "./agents/launch.js";
 import { installCodexHooks } from "./hooks.js";
-import { readLinks } from "./data.js";
+import { findCodexRolloutById, readLinks } from "./data.js";
 
 describe("runtime descriptor", () => {
   test("claude builds --session-id / --resume args", () => {
@@ -104,6 +104,28 @@ describe("runtime descriptor", () => {
     assert.ok(isRuntime("codex"));
     assert.ok(!isRuntime("gemini"));
     assert.ok(!isRuntime(undefined));
+  });
+});
+
+describe("finding a Codex rollout by its thread id", () => {
+  test("the rollout named after the thread is found under its day folder", () => {
+    const home = mkdtempSync(join(tmpdir(), "kanban-codex-home-"));
+    const saved = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = home;
+    try {
+      const day = join(home, "sessions", "2026", "12", "11");
+      mkdirSync(day, { recursive: true });
+      const thread = "01a266aa-e81a-7160-8bb8-13db72eb7c87";
+      const path = join(day, `rollout-2026-12-11T19-53-26-${thread}.jsonl`);
+      writeFileSync(path, "{}\n");
+      writeFileSync(join(day, "rollout-2026-12-11T19-59-19-01a266b0-4a69-7bb0-92bd-c488e14a04c6.jsonl"), "{}\n");
+      assert.equal(findCodexRolloutById(thread), path);
+      assert.equal(findCodexRolloutById("01a266aa-0000-0000-0000-000000000000"), undefined);
+    } finally {
+      if (saved === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = saved;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

@@ -18,6 +18,7 @@ import {
   interruptTmuxPrompt,
   sendTmuxEscape,
   scheduleTmuxSelfCompact,
+  findCodexRolloutById,
   findSessionJsonl,
   readLastTranscriptTurns,
   readSessionContext,
@@ -421,7 +422,7 @@ program
     try {
       const card = findCard(readLinks(), cardQuery);
       if (!card) throw new Error(`Card not found: ${cardQuery}`);
-      const sessionPath = findSessionJsonl(sessionId);
+      const sessionPath = findSessionJsonl(sessionId) ?? findCodexRolloutById(sessionId);
       if (!sessionPath) throw new Error(`No transcript found for session ${sessionId}`);
       // Reconciliation never moves a card off a session it already has, and the
       // running app flushes its own board over links.json, so the relink has to
