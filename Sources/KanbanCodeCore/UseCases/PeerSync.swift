@@ -178,7 +178,9 @@ public actor PeerSync {
             }
             cursors[peer.id] = Cursor(epoch: page.epoch, seq: page.seq)
             reachability[peer.id] = nil
-            await report(PeerStatus(peerId: peer.id, machine: page.machine, online: true, lastSeen: .now, url: peer.url))
+            var status = PeerStatus(peerId: peer.id, machine: page.machine, online: true, lastSeen: .now, url: peer.url)
+            status.assistantRuntimes = page.assistantRuntimes
+            await report(status)
             return true
         } catch {
             var reach = reachability[peer.id] ?? RemoteReachability(grace: offlineGrace)
@@ -267,6 +269,7 @@ public actor PeerSync {
             || previous?.machine != status.machine
             || previous?.lastError != status.lastError
             || previous?.url != status.url
+            || previous?.assistantRuntimes != status.assistantRuntimes
         guard changed || stale else { return }
         statusDispatchedAt[status.peerId] = .now
         await dispatch(.peerStatusChanged(status))

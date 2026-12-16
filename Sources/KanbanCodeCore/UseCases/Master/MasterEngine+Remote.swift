@@ -21,6 +21,7 @@ extension MasterEngine {
             modelOverride: request.model,
             assistant: request.assistant
         )
+        link.runtime = request.runtime
         let cwd = request.cwd.flatMap { $0 == request.projectPath ? nil : $0 }
         if let cwd { link.worktreeLink = WorktreeLink(path: cwd) }
         store.dispatch(.createManualTask(link))

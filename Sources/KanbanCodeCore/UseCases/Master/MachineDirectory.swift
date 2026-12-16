@@ -14,6 +14,16 @@ public struct MachineChoice: Sendable, Equatable {
     public var masterOnline: Bool
     /// The ssh machine, when this master can reach it over ssh.
     public var sshMachine: SshMachine?
+    /// The runtime the machine's master runs each assistant's cards in by
+    /// default, by assistant; nil when it has no master or did not say.
+    public var masterRuntimes: [String: SessionRuntime]?
+
+    /// The runtime the machine's master runs `assistant`'s cards in by
+    /// default, nil when unknown.
+    public func masterRuntime(for assistant: CodingAssistant) -> SessionRuntime? {
+        guard assistant.rushAgent != nil else { return .tmux }
+        return masterRuntimes?[assistant.rawValue]
+    }
 
     public init(name: String, master: MachineIdentity? = nil, masterOnline: Bool = false, sshMachine: SshMachine? = nil) {
         self.name = name
@@ -52,6 +62,10 @@ public enum MachineDirectory {
         return sshHost == status.machine?.name.lowercased()
     }
 
+    static func runtimes(of peer: PeerStatus) -> [String: SessionRuntime]? {
+        peer.assistantRuntimes.map { $0.compactMapValues(SessionRuntime.init(stored:)) }
+    }
+
     /// Every machine a card can run on besides this master, one entry per
     /// machine: the ssh machines (with their master when they run one),
     /// then the peer masters that are no ssh machine.
@@ -66,12 +80,15 @@ public enum MachineDirectory {
                 used.insert(peer.peerId)
                 choice.master = peer.machine
                 choice.masterOnline = peer.online
+                choice.masterRuntimes = runtimes(of: peer)
             }
             out.append(choice)
         }
         for peer in known where !used.contains(peer.peerId) {
             guard let machine = peer.machine else { continue }
-            out.append(MachineChoice(name: machine.name, master: machine, masterOnline: peer.online))
+            var choice = MachineChoice(name: machine.name, master: machine, masterOnline: peer.online)
+            choice.masterRuntimes = runtimes(of: peer)
+            out.append(choice)
         }
         return out
     }

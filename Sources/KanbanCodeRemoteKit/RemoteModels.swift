@@ -693,11 +693,16 @@ public struct RemoteTaskRequest: Codable, Sendable, Equatable {
     /// Kanban Code included) the session runs in, instead of the project
     /// checkout. Not with `worktree`.
     public var cwd: String?
+    /// Where the card's sessions run: "rush" or "tmux". nil follows the
+    /// setting of the machine that runs the card.
+    public var runtime: String?
 
     public init(project: String, prompt: String, name: String? = nil, worktree: String? = nil,
                 assistant: String? = nil, model: String? = nil, launch: Bool? = nil, images: [RemoteImage]? = nil,
-                machine: String? = nil, human: Bool? = nil, origin: CardOrigin? = nil, cwd: String? = nil) {
+                machine: String? = nil, human: Bool? = nil, origin: CardOrigin? = nil, cwd: String? = nil,
+                runtime: String? = nil) {
         self.cwd = cwd
+        self.runtime = runtime
         self.project = project
         self.prompt = prompt
         self.name = name

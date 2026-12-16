@@ -34,12 +34,16 @@ public struct RemoteLaunchRequest: Sendable, Equatable {
     /// An existing directory the session runs in instead of the project
     /// checkout; nil for the checkout (or `worktree`).
     public var cwd: String?
+    /// Where the card's sessions run; nil follows the setting of the
+    /// machine that runs the card.
+    public var runtime: SessionRuntime?
 
     public init(projectPath: String, prompt: String, title: String? = nil, worktree: String? = nil,
                 assistant: CodingAssistant = .claude, model: String? = nil, launch: Bool = true,
                 imagePaths: [String] = [], machine: String? = nil, human: Bool = false,
-                origin: CardOrigin = .human, cwd: String? = nil) {
+                origin: CardOrigin = .human, cwd: String? = nil, runtime: SessionRuntime? = nil) {
         self.cwd = cwd
+        self.runtime = runtime
         self.projectPath = projectPath
         self.prompt = prompt
         self.title = title

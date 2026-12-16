@@ -271,6 +271,11 @@ public struct Link: Identifiable, Codable, Sendable, Equatable {
     /// nil means use the global default for the card's assistant (or no service).
     public var apiServiceId: String?
 
+    /// Where this card's sessions run (tmux or rush), picked for the card in
+    /// the New Task dialog. nil means the setting of the machine that runs
+    /// it (`Settings.runtime(for:)`).
+    public var runtime: SessionRuntime?
+
     /// Launch lock — true while an async launch/resume is in progress.
     /// Prevents background reconciliation from overriding card state mid-launch.
     public var isLaunching: Bool?
@@ -559,7 +564,7 @@ public struct Link: Identifiable, Codable, Sendable, Equatable {
         case manualOverrides, manuallyArchived, source, origin, promptBody, promptImagePaths, parentCardId, modelOverride
         case selfCompactContextThresholdTokens
         case isRemote, remote, isLaunching, launchedAt, sortOrder, pinnedAt, pinnedSortOrder
-        case discoveredBranches, discoveredRepos, assistant, apiServiceId, headless
+        case discoveredBranches, discoveredRepos, assistant, apiServiceId, runtime, headless
         case ownerMachine, rev, ownerRev, fieldRevs, migrating, deletedAt
         // Typed links (new nested format)
         case sessionLink, tmuxLink, worktreeLink, prLinks, issueLink, queuedPrompts, browserTabs
@@ -600,6 +605,7 @@ public struct Link: Identifiable, Codable, Sendable, Equatable {
         discoveredRepos = try c.decodeIfPresent([String: String].self, forKey: .discoveredRepos)
         assistant = try c.decodeIfPresent(CodingAssistant.self, forKey: .assistant)
         apiServiceId = try c.decodeIfPresent(String.self, forKey: .apiServiceId)
+        runtime = (try? c.decodeIfPresent(String.self, forKey: .runtime)).flatMap { $0.flatMap(SessionRuntime.init(stored:)) }
         headless = try c.decodeIfPresent(Bool.self, forKey: .headless)
         ownerMachine = try? c.decodeIfPresent(String.self, forKey: .ownerMachine)
         rev = try? c.decodeIfPresent(SyncStamp.self, forKey: .rev)
@@ -709,6 +715,7 @@ public struct Link: Identifiable, Codable, Sendable, Equatable {
         try c.encodeIfPresent(discoveredRepos, forKey: .discoveredRepos)
         try c.encodeIfPresent(assistant, forKey: .assistant)
         try c.encodeIfPresent(apiServiceId, forKey: .apiServiceId)
+        try c.encodeIfPresent(runtime, forKey: .runtime)
         try c.encodeIfPresent(headless, forKey: .headless)
         try c.encodeIfPresent(ownerMachine, forKey: .ownerMachine)
         try c.encodeIfPresent(rev, forKey: .rev)

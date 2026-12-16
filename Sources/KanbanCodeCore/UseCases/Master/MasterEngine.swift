@@ -247,7 +247,7 @@ public final class MasterEngine {
                     parentCardId: cardLink?.parentCardId, assistant: assistant, isRemote: isRemote)
 
                 if boxdPreparation == nil,
-                   rushChoice(settings: settings, assistant: assistant, remote: isRemote, commandOverride: commandOverride) == .rush {
+                   rushChoice(settings: settings, assistant: assistant, cardRuntime: store.state.links[cardId]?.runtime, remote: isRemote, commandOverride: commandOverride) == .rush {
                     var cwd = projectPath
                     var worktreeLink: WorktreeLink?
                     if let worktreeName {
@@ -282,6 +282,7 @@ public final class MasterEngine {
                 if let preparation = boxdPreparation,
                    let machineRush = await machineRush(
                        machineName: preparation.machineName, settings: settings, assistant: assistant,
+                       cardRuntime: store.state.links[cardId]?.runtime,
                        commandOverride: commandOverride, service: resolvedService) {
                     let sessionId = UUID().uuidString.lowercased()
                     let name = try await startOnRush(
@@ -939,7 +940,7 @@ public final class MasterEngine {
                     parentCardId: card.link.parentCardId, assistant: assistant, isRemote: isRemote)
 
                 if boxdPreparation == nil,
-                   rushChoice(settings: settings, assistant: assistant, remote: isRemote, commandOverride: commandOverride) == .rush {
+                   rushChoice(settings: settings, assistant: assistant, cardRuntime: store.state.links[cardId]?.runtime, remote: isRemote, commandOverride: commandOverride) == .rush {
                     await killTmuxSessions(of: sessionId)
                     // A Codex session on tmux is named after the card, not
                     // its session id: it ends too, so the conversation runs
@@ -969,6 +970,7 @@ public final class MasterEngine {
                 if let preparation = boxdPreparation,
                    let machineRush = await machineRush(
                        machineName: preparation.machineName, settings: settings, assistant: assistant,
+                       cardRuntime: store.state.links[cardId]?.runtime,
                        commandOverride: commandOverride, service: resolvedService) {
                     // The conversation runs in one place only: its tmux
                     // sessions, here or on the machine, end first.
@@ -1035,16 +1037,18 @@ public final class MasterEngine {
 
     // MARK: - rush
 
-    /// Where a card's Claude session runs, from the settings and the launch.
+    /// Where a card's session runs, from the runtime picked for the card,
+    /// else the settings, and the launch.
     public func rushChoice(
         settings: Settings?,
         assistant: CodingAssistant,
+        cardRuntime: SessionRuntime? = nil,
         remote: Bool,
         commandOverride: String?
     ) -> RushLaunchPlanner.Choice {
         let choice = RushLaunchPlanner.choose(
             assistant: assistant,
-            runtime: settings?.runtime(for: assistant) ?? .tmux,
+            runtime: (settings ?? Settings()).runtime(for: assistant, card: cardRuntime),
             remote: remote,
             commandOverride: commandOverride,
             rushInstalled: tmux.rush.isAvailable
@@ -1059,17 +1063,18 @@ public final class MasterEngine {
     }
 
     /// rush on an ssh machine, when a card launched or resumed there runs
-    /// on it: the settings pick rush for the assistant and the machine has
-    /// it. A command template or an API service launcher wraps `claude` in a
+    /// on it: the card, or else the settings, pick rush for the assistant
+    /// and the machine has it. A command template or an API service launcher wraps `claude` in a
     /// script of this machine, so those cards stay on tmux there.
     public func machineRush(
         machineName: String,
         settings: Settings?,
         assistant: CodingAssistant,
+        cardRuntime: SessionRuntime? = nil,
         commandOverride: String?,
         service: APIService?
     ) async -> RushCliAdapter? {
-        guard settings?.runtime(for: assistant) == .rush else { return nil }
+        guard (settings ?? Settings()).runtime(for: assistant, card: cardRuntime) == .rush else { return nil }
         guard let boxdSupervisor, await boxdSupervisor.isHost(machineName) else { return nil }
         let choice = RushLaunchPlanner.choose(
             assistant: assistant, runtime: .rush, remote: false,

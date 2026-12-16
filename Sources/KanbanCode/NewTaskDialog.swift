@@ -12,8 +12,8 @@ struct NewTaskDialog: View {
     var enabledAssistants: [CodingAssistant] = CodingAssistant.allCases
     /// (prompt, projectPath, title, startImmediately, images) — creates task without an assistant set
     var onCreate: (String, String?, String?, Bool, [ImageAttachment]) -> Void = { _, _, _, _, _ in }
-    /// (prompt, projectPath, title, createWorktree, runRemotely, skipPermissions, commandOverride, images, assistant, apiServiceId) — creates and launches directly (skips LaunchConfirmation)
-    var onCreateAndLaunch: (String, String?, String?, Bool, Bool, Bool, String?, [ImageAttachment], CodingAssistant, String?) -> Void = { _, _, _, _, _, _, _, _, _, _ in }
+    /// (prompt, projectPath, title, createWorktree, runRemotely, skipPermissions, commandOverride, images, assistant, apiServiceId, runtime) — creates and launches directly (skips LaunchConfirmation). `runtime` is nil for the machine default.
+    var onCreateAndLaunch: (String, String?, String?, Bool, Bool, Bool, String?, [ImageAttachment], CodingAssistant, String?, SessionRuntime?) -> Void = { _, _, _, _, _, _, _, _, _, _, _ in }
     /// Boxd machine the user picked. Called just before `onCreateAndLaunch`
     /// when the launch runs on boxd.
     var onMachineChoice: (BoxdMachineChoice) -> Void = { _ in }
@@ -41,6 +41,9 @@ struct NewTaskDialog: View {
     @State private var createWorktree = true
     @State private var runRemotely = true
     @State private var machineChoice: BoxdMachineChoice = .newMachine
+    /// The "Run in" pick for this card; nil follows the machine's setting.
+    @State private var runtimeOverride: SessionRuntime?
+    @State private var rushInstalledHere = RushCliAdapter.findExecutable() != nil
     @AppStorage("dangerouslySkipPermissions") private var dangerouslySkipPermissions = true
     @AppStorage("lastSelectedProjectPath") private var lastSelectedProjectPath = ""
 
@@ -101,6 +104,10 @@ struct NewTaskDialog: View {
                 }
             }
 
+            if startImmediately {
+                runInSection
+            }
+
             // API Service picker (when services exist for this assistant)
             let servicesForAssistant = apiServices.filter { $0.assistant == selectedAssistant }
             if startImmediately && !servicesForAssistant.isEmpty {
@@ -159,6 +166,12 @@ struct NewTaskDialog: View {
                     Text("Command")
                         .font(.app(.caption))
                         .foregroundStyle(.secondary)
+                    if let note = runtimeNote {
+                        Text(note)
+                            .font(.app(.caption2))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if runsOnBoxd {
                         Text("on machine \(selectedMachineLabel)")
                             .font(.app(.caption2))
@@ -169,16 +182,30 @@ struct NewTaskDialog: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    CommandTextEditor(text: $command, onSubmit: submitForm, onEscape: { isPresented = false })
-                        .font(.app(.caption).monospaced())
+                    if runInPlan.runsOnRush {
+                        // rush takes no command line: the preview is what
+                        // the launch runs, not something to edit.
+                        ScrollView {
+                            Text(rushCommandPreview)
+                                .font(.app(.caption).monospaced())
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         .frame(minHeight: 36, maxHeight: 80)
                         .padding(4)
                         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
-                        .onChange(of: command) {
-                            if command != commandPreview {
-                                commandEdited = true
+                    } else {
+                        CommandTextEditor(text: $command, onSubmit: submitForm, onEscape: { isPresented = false })
+                            .font(.app(.caption).monospaced())
+                            .frame(minHeight: 36, maxHeight: 80)
+                            .padding(4)
+                            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                            .onChange(of: command) {
+                                if command != commandPreview {
+                                    commandEdited = true
+                                }
                             }
-                        }
+                    }
                 }
             }
 
@@ -252,6 +279,120 @@ struct NewTaskDialog: View {
             // Reset to default service for the newly selected assistant
             selectedServiceId = defaultAPIServiceIds[selectedAssistant.rawValue]
         }
+    }
+
+    // MARK: - Run in row
+
+    @ViewBuilder
+    private var runInSection: some View {
+        let plan = runInPlan
+        if plan.visible {
+            Picker("Run in", selection: $runtimeOverride) {
+                Text(plan.defaultLabel).tag(SessionRuntime?.none)
+                ForEach(SessionRuntime.allCases, id: \.self) { runtime in
+                    Text(runtime.displayName).tag(SessionRuntime?.some(runtime))
+                }
+            }
+            .font(.app(.callout))
+            .disabled(plan.disabledReason != nil)
+            if let reason = plan.disabledReason {
+                HStack(spacing: 6) {
+                    Label("Runs on tmux: \(reason)", systemImage: "info.circle")
+                        .font(.app(.caption2))
+                        .foregroundStyle(.secondary)
+                    if commandEdited {
+                        Button("Use the default command") {
+                            commandEdited = false
+                            command = commandPreview
+                        }
+                        .buttonStyle(.link)
+                        .font(.app(.caption2))
+                    }
+                }
+                .padding(.leading, 20)
+            }
+        }
+    }
+
+    /// Where the card is about to run, as the "Run in" row sees it.
+    private var runInTarget: RunInPlanner.Target {
+        let localDefault = settings.runtime(for: selectedAssistant)
+        guard effectiveRunRemotely else {
+            return .here(machineDefault: localDefault, rushInstalled: rushInstalledHere)
+        }
+        guard remoteMode.runsOnMachines else { return .tmuxOnly(reason: RushLaunchPlanner.Fallback.remote.reason) }
+        if let name = machineChoice.machineName,
+           let machine = remoteOptions?.allMachines.first(where: { $0.name == name }) {
+            if machine.master != nil {
+                return .peerMaster(machineDefault: machine.masterRuntime(for: selectedAssistant))
+            }
+            if machine.sshMachine != nil {
+                let template = settings.commandTemplate(for: selectedAssistant, remote: true)
+                let wraps = RushLaunchPlanner.wrapperCommand(
+                    template: template, service: selectedService, assistant: selectedAssistant) != nil
+                return .sshMachine(machineDefault: localDefault, wrapsCLI: wraps)
+            }
+        }
+        return .tmuxOnly(reason: "boxd machines run on tmux")
+    }
+
+    private var runInPlan: RunInPlanner.Plan {
+        RunInPlanner.plan(
+            assistant: selectedAssistant,
+            override: runtimeOverride,
+            target: runInTarget,
+            commandOverride: commandEdited ? command : nil)
+    }
+
+    /// A line over the command when it is not the one that runs as shown.
+    private var runtimeNote: String? {
+        let plan = runInPlan
+        guard plan.visible else { return nil }
+        switch plan.choice {
+        case .fallback(.notInstalled):
+            return "rush is not installed on this Mac, so the card runs on tmux."
+        case .fallback(.wrappedCLI):
+            return "On \(selectedMachineLabel) a command template or API service runs on tmux."
+        case nil:
+            return "\(selectedMachineLabel) runs it in its own default, rush or tmux. This is the tmux command."
+        default:
+            return nil
+        }
+    }
+
+    private var selectedService: APIService? {
+        selectedServiceId.flatMap { id in apiServices.first { $0.id == id } }
+    }
+
+    /// The `rush session start` line the launch runs.
+    private var rushCommandPreview: String {
+        let target = runInTarget
+        let cwd: String
+        let binary: String?
+        if case .here = target {
+            var dir = resolvedProjectPath ?? NSHomeDirectory()
+            if createWorktree && isGitRepo && selectedAssistant.supportsWorktree {
+                let branch = worktreeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+                dir = (dir as NSString).appendingPathComponent(".claude/worktrees/\(branch.isEmpty ? "<random>" : branch)")
+            }
+            cwd = dir
+            let template = settings.commandTemplate(for: selectedAssistant, remote: false)
+            let wrapper = RushLaunchPlanner.wrapperCommand(
+                template: template, service: selectedService, assistant: selectedAssistant)
+            binary = RushLaunchPlanner.binary(
+                wrapper: wrapper, remote: false, assistant: selectedAssistant,
+                findExecutable: ShellCommand.findExecutable)
+        } else {
+            let project = ((resolvedProjectPath ?? "project") as NSString).lastPathComponent
+            cwd = "<\(project)-on-\(selectedMachineLabel)>"
+            binary = nil
+        }
+        return RunInPlanner.rushCommandPreview(
+            assistant: selectedAssistant,
+            cwd: cwd,
+            skipPermissions: dangerouslySkipPermissions,
+            model: selectedService?.modelFlag,
+            binary: binary)
     }
 
     // MARK: - Remote row
@@ -360,7 +501,8 @@ struct NewTaskDialog: View {
                 commandEdited ? command : nil,
                 images,
                 selectedAssistant,
-                selectedServiceId
+                selectedServiceId,
+                runInPlan.visible && runInPlan.disabledReason == nil ? runtimeOverride : nil
             )
         } else {
             onCreate(prompt, proj, titleOrNil, false, images)

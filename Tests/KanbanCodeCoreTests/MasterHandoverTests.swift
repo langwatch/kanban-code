@@ -57,7 +57,8 @@ private final class TestMaster {
     /// A token this master issued, for the other one.
     var tokenForPeer = ""
 
-    init(name: String, root: String, alwaysOn: Bool = false, clonesMissingProjects: Bool = true) throws {
+    init(name: String, root: String, alwaysOn: Bool = false, clonesMissingProjects: Bool = true,
+         rush: RushCliAdapter = RushCliAdapter(executable: "/nonexistent/rush")) throws {
         home = "\(root)/\(name)"
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
         identity = MachineIdentity(name: name, alwaysOn: alwaysOn ? true : nil)
@@ -78,7 +79,7 @@ private final class TestMaster {
             store: store,
             settingsStore: SettingsStore(basePath: home),
             launcher: LaunchSession(tmux: tmux),
-            tmux: RoutingTmuxAdapter(rush: RushCliAdapter(executable: "/nonexistent/rush")),
+            tmux: RoutingTmuxAdapter(rush: rush),
             registry: CodingAssistantRegistry(),
             platform: platform
         )
@@ -1491,4 +1492,95 @@ private final class ProgressLog: @unchecked Sendable {
     func add(_ sent: Int64, _ total: Int64) { lock.withLock { reports.append([sent, total]) } }
     var last: [Int64]? { lock.withLock { reports.last } }
     var count: Int { lock.withLock { reports.count } }
+}
+
+// MARK: - The runtime picked for a card
+
+@Suite("A card runs in the runtime picked for it", .serialized)
+@MainActor
+struct CardRuntimeTests {
+    private func master(root: String, rush: RushTests.FakeRush, settings: Settings = Settings()) async throws -> (TestMaster, String) {
+        let box = try TestMaster(name: "box", root: root, alwaysOn: true, rush: rush.adapter())
+        try await SettingsStore(basePath: box.home).write(settings)
+        let project = "\(box.home)/Projects/app"
+        try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
+        box.store.dispatch(.settingsLoaded(projects: [Project(path: project)], excludedPaths: [], remote: nil,
+                                           remoteMode: .ssh, boxd: nil))
+        return (box, project)
+    }
+
+    @Test("rush picked for a Codex card runs it on rush with full access, though the machine runs Codex on tmux")
+    func rushOverridesMachineTmux() async throws {
+        let root = (NSTemporaryDirectory() as NSString).appendingPathComponent("card-runtime-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let rush = try RushTests.FakeRush(name: "rush")
+        defer { rush.cleanup() }
+        let (box, project) = try await master(root: root, rush: rush)
+        await box.store.loadLocalLinks()
+
+        let host = MasterRemoteControlHost(engine: box.engine)
+        let card = try await host.createTask(RemoteTaskRequest(
+            project: project, prompt: "reply ok", assistant: "codex", runtime: "rush"))
+        #expect(box.store.state.links[card.id]?.runtime == .rush)
+        for _ in 0..<100 where !rush.calls().contains("session start") { try await Task.sleep(for: .milliseconds(50)) }
+        let calls = rush.calls()
+        #expect(calls.contains("session start --cwd \(project)"))
+        #expect(calls.contains("--agent codex"))
+        #expect(calls.contains("--permission-mode full-access"))
+        #expect(box.tmux.created.isEmpty)
+    }
+
+    @Test("tmux picked for a card runs it on tmux, though the machine runs Codex on rush")
+    func tmuxOverridesMachineRush() async throws {
+        let root = (NSTemporaryDirectory() as NSString).appendingPathComponent("card-runtime-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let rush = try RushTests.FakeRush(name: "rush")
+        defer { rush.cleanup() }
+        var settings = Settings()
+        settings.assistantRuntimes = ["codex": .rush]
+        let (box, project) = try await master(root: root, rush: rush, settings: settings)
+        await box.store.loadLocalLinks()
+
+        let host = MasterRemoteControlHost(engine: box.engine)
+        let card = try await host.createTask(RemoteTaskRequest(
+            project: project, prompt: "reply ok", assistant: "codex", runtime: "tmux"))
+        #expect(box.store.state.links[card.id]?.runtime == .tmux)
+        for _ in 0..<100 where box.tmux.created.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!box.tmux.created.isEmpty)
+        #expect(!rush.calls().contains("session start"))
+    }
+
+    @Test("a card with no pick follows the machine, and an unknown runtime is refused")
+    func noPickFollowsMachine() async throws {
+        let root = (NSTemporaryDirectory() as NSString).appendingPathComponent("card-runtime-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let rush = try RushTests.FakeRush(name: "rush")
+        defer { rush.cleanup() }
+        var settings = Settings()
+        settings.assistantRuntimes = ["codex": .rush]
+        let (box, project) = try await master(root: root, rush: rush, settings: settings)
+        await box.store.loadLocalLinks()
+
+        let host = MasterRemoteControlHost(engine: box.engine)
+        await #expect(throws: RemoteHostError.self) {
+            _ = try await host.createTask(RemoteTaskRequest(project: project, prompt: "x", assistant: "codex", runtime: "docker"))
+        }
+        let card = try await host.createTask(RemoteTaskRequest(project: project, prompt: "reply ok", assistant: "codex"))
+        #expect(box.store.state.links[card.id]?.runtime == nil)
+        for _ in 0..<100 where !rush.calls().contains("session start") { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(rush.calls().contains("--agent codex"))
+    }
+
+    @Test("the picked runtime travels with the card to other masters")
+    func runtimeSyncs() throws {
+        #expect(LinkSync.sharedFieldNames.contains("runtime"))
+        var link = Link(name: "x", assistant: .codex)
+        link.runtime = .rush
+        let data = try JSONEncoder().encode(link)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""runtime":"agtop""#))
+        #expect(try JSONDecoder().decode(Link.self, from: data).runtime == .rush)
+        // A value this build does not know reads as no pick.
+        let odd = String(decoding: data, as: UTF8.self).replacingOccurrences(of: #""runtime":"agtop""#, with: #""runtime":"docker""#)
+        #expect(try JSONDecoder().decode(Link.self, from: Data(odd.utf8)).runtime == nil)
+    }
 }

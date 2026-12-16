@@ -93,7 +93,10 @@ public final class BoardPeerLinksServer: PeerLinksServing {
     /// earlier page would be a full page of nothing, with a cursor past it.
     public func linksPage(since: Int?, epoch: String?) async -> LinksPage {
         await store.loadLocalLinks()
-        return await MainActor.run { store.peerLinksPage(since: since, epoch: epoch) }
+        let runtimes = await store.localAssistantRuntimes()
+        var page = await MainActor.run { store.peerLinksPage(since: since, epoch: epoch) }
+        page.assistantRuntimes = runtimes
+        return page
     }
 
     public func peerLinksChanged(machineId: String?) async {

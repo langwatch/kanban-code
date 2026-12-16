@@ -117,3 +117,51 @@ Feature: rush session runtime
     Given a card running on rush
     When I open a new terminal tab on it
     Then that tab is a tmux shell
+
+  # Run in: one card picks its runtime, over the machine's setting.
+
+  Scenario: The New Task dialog picks where one card runs
+    Given Codex CLI runs sessions in tmux on this Mac
+    When I open New Task with Codex CLI as the assistant
+    Then a "Run in" row under "Assistant" offers "tmux (machine default)", "rush" and "tmux"
+    When I pick "rush"
+    Then the Command box shows "rush session start --cwd <project> --session-id <new-session-id> --agent codex --prompt-file - --permission-mode full-access --binary <codex path>"
+    And it cannot be edited, since rush takes no command line
+    When I create the card
+    Then it starts on rush, and resumes, reconciles and moves to another master keep "rush"
+
+  Scenario: A card picked for tmux stays on tmux where the machine runs rush
+    Given Codex CLI runs sessions in rush on the machine
+    When a Codex card picked for "tmux" launches or resumes
+    Then it runs on tmux with the tmux command the dialog showed
+
+  Scenario: The machine default of a card that runs on another master
+    Given the peer master "rchaves-platform" runs Codex on rush
+    When I pick "Run on: rchaves-platform" with Codex CLI
+    Then "Run in" offers "rush (machine default)"
+    And a peer master from before this reports nothing, so the entry reads "Machine default"
+    And the Command box says that machine runs its own default and shows the tmux command
+
+  Scenario Outline: Run in is off where only tmux runs
+    Given <case>
+    Then "Run in" is off and says why, and the card runs on tmux
+
+    Examples:
+      | case                                               |
+      | the command was edited in the dialog (a link puts the default command back) |
+      | the card runs on a boxd machine                    |
+      | the card runs on a mutagen remote                  |
+
+  Scenario: rush picked where rush is not installed
+    Given rush is not installed on this Mac
+    When I pick "rush" for a card that runs here
+    Then the Command box says the card runs on tmux and shows the tmux command
+
+  Scenario: Gemini cards have no Run in row
+    When I pick Gemini CLI as the assistant
+    Then there is no "Run in" row
+
+  Scenario: The remote API and CLI pick the runtime
+    When I run "kanban remote task --project app --assistant codex --runtime rush 'reply ok'"
+    Then POST /v1/tasks gets "runtime": "rush" and the card runs on rush
+    And "--runtime docker" is refused before anything is sent

@@ -239,6 +239,8 @@ export interface RemoteTaskRequest {
   origin?: "human" | "agent";
   /** Feature taskCwd: an existing directory inside the project the session runs in. */
   cwd?: string;
+  /** "rush" or "tmux"; omitted, the setting of the machine that runs the card. */
+  runtime?: "rush" | "tmux";
 }
 
 /**
@@ -986,6 +988,10 @@ export function registerRemoteCommands(program: Command, io: RemoteIO = defaultR
       "machine that runs the card, a name from kanban remote machines, or mac (default: the master this CLI is logged into)"
     )
     .option("--no-launch", "only create the card in the backlog, on the master this CLI is logged into")
+    .option(
+      "--runtime <runtime>",
+      "run the card's sessions in rush or tmux (default: the setting of the machine that runs it; Claude Code and Codex only)"
+    )
     .option("--image <path>", "attach an image (PNG, JPEG, GIF or WebP; repeat for more)", collectImage, [] as string[])
     .option(
       "--origin <origin>",
@@ -1005,10 +1011,14 @@ export function registerRemoteCommands(program: Command, io: RemoteIO = defaultR
             assistant?: string;
             model?: string;
             launch: boolean;
+            runtime?: string;
             image: string[];
             json?: boolean;
           }
         ) => {
+          if (opts.runtime !== undefined && opts.runtime !== "rush" && opts.runtime !== "tmux") {
+            throw new RemoteCliError("--runtime must be rush or tmux");
+          }
           const prompt = await readText(parts, "prompt");
           const body: RemoteTaskRequest = { project: opts.project, prompt };
           if (opts.origin !== undefined && opts.origin !== "human" && opts.origin !== "agent") {
@@ -1022,6 +1032,7 @@ export function registerRemoteCommands(program: Command, io: RemoteIO = defaultR
           if (opts.assistant) body.assistant = opts.assistant;
           if (opts.model) body.model = opts.model;
           if (opts.launch === false) body.launch = false;
+          if (opts.runtime) body.runtime = opts.runtime as "rush" | "tmux";
           const c = client();
           const machines = await c.machines();
           if (!machines && opts.machine) {

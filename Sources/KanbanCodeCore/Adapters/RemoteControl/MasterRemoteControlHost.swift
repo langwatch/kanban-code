@@ -209,6 +209,13 @@ public final class MasterRemoteControlHost: RemoteControlHost, @unchecked Sendab
             } else {
                 assistant = engine.platform.defaultAssistant()
             }
+            var runtime: SessionRuntime?
+            if let raw = request.runtime?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty {
+                guard let parsed = SessionRuntime(stored: raw) else {
+                    throw RemoteHostError.badRequest("unknown runtime \(raw); use rush or tmux")
+                }
+                runtime = parsed
+            }
             let title = request.name?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cwd = try Self.taskDirectory(request, projectPath: projectPath)
             let imagePaths = try RemotePromptImages.write(
@@ -225,7 +232,8 @@ public final class MasterRemoteControlHost: RemoteControlHost, @unchecked Sendab
                 machine: request.machine?.trimmingCharacters(in: .whitespacesAndNewlines),
                 human: request.human == true,
                 origin: request.origin ?? .human,
-                cwd: cwd
+                cwd: cwd,
+                runtime: runtime
             ))
         }
         for _ in 0..<30 {

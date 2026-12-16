@@ -132,6 +132,83 @@ struct RushTests {
         #expect(choice(installed: false) == .fallback(.notInstalled))
     }
 
+    @Test("The runtime picked for a card wins over the machine's, for assistants rush runs")
+    func cardRuntimeOverride() {
+        var settings = Settings()
+        settings.assistantRuntimes = ["codex": .rush]
+        #expect(settings.runtime(for: .codex, card: nil) == .rush)
+        #expect(settings.runtime(for: .codex, card: .tmux) == .tmux)
+        #expect(settings.runtime(for: .claude, card: nil) == .tmux)
+        #expect(settings.runtime(for: .claude, card: .rush) == .rush)
+        #expect(settings.runtime(for: .gemini, card: .rush) == .tmux)
+    }
+
+    @Test("Run in offers the machine default and says what the launch runs")
+    func runInPlan() {
+        func plan(_ override: SessionRuntime?, _ target: RunInPlanner.Target,
+                  assistant: CodingAssistant = .codex, command: String? = nil) -> RunInPlanner.Plan {
+            RunInPlanner.plan(assistant: assistant, override: override, target: target, commandOverride: command)
+        }
+        let hereRush = RunInPlanner.Target.here(machineDefault: .rush, rushInstalled: true)
+        #expect(plan(nil, hereRush).choice == .rush)
+        #expect(plan(nil, hereRush).defaultLabel == "rush (machine default)")
+        #expect(plan(.tmux, hereRush).choice == .tmux)
+        #expect(plan(.rush, .here(machineDefault: .tmux, rushInstalled: true)).choice == .rush)
+        // Not installed here: the launch falls back to tmux, and the row says so.
+        #expect(plan(.rush, .here(machineDefault: .tmux, rushInstalled: false)).choice == .fallback(.notInstalled))
+        // Gemini never runs on rush: no row.
+        #expect(!plan(nil, hereRush, assistant: .gemini).visible)
+        // A custom command runs on tmux and turns the picker off.
+        let custom = plan(.rush, hereRush, command: "codex --foo")
+        #expect(custom.choice == .fallback(.commandOverride))
+        #expect(custom.disabledReason == "a custom command runs on tmux")
+        // boxd and mutagen remotes run tmux only.
+        let boxd = plan(.rush, .tmuxOnly(reason: "boxd machines run on tmux"))
+        #expect(boxd.choice == .tmux && boxd.disabledReason == "boxd machines run on tmux")
+        // A peer master decides with its own setting; unknown stays unknown.
+        #expect(plan(nil, .peerMaster(machineDefault: .rush)).choice == .rush)
+        let unknown = plan(nil, .peerMaster(machineDefault: nil))
+        #expect(unknown.choice == nil)
+        #expect(unknown.defaultLabel == "Machine default")
+        #expect(plan(.tmux, .peerMaster(machineDefault: nil)).choice == .tmux)
+        // An ssh machine follows this master's setting, but a wrapped CLI stays on tmux there.
+        #expect(plan(nil, .sshMachine(machineDefault: .rush, wrapsCLI: false)).choice == .rush)
+        #expect(plan(nil, .sshMachine(machineDefault: .rush, wrapsCLI: true)).choice == .fallback(.wrappedCLI))
+    }
+
+    @Test("The command preview of a rush card is the rush session start line the launch runs")
+    func rushCommandPreview() {
+        let preview = RunInPlanner.rushCommandPreview(
+            assistant: .codex, cwd: "/Users/me/Projects/app", skipPermissions: true, model: nil,
+            binary: "/usr/local/bin/codex")
+        #expect(preview == """
+        rush session start \\
+          --cwd /Users/me/Projects/app \\
+          --session-id <new-session-id> \\
+          --agent codex \\
+          --prompt-file - \\
+          --permission-mode full-access \\
+          --binary /usr/local/bin/codex
+        """)
+        let claude = RunInPlanner.rushCommandPreview(
+            assistant: .claude, cwd: "/my app", skipPermissions: false, model: "opus", binary: nil)
+        #expect(claude.contains("--cwd '/my app'"))
+        #expect(claude.contains("--agent claude"))
+        #expect(claude.contains("--model opus"))
+        #expect(!claude.contains("--permission-mode"))
+    }
+
+    @Test("A peer master's default runtimes reach the machine choices")
+    func peerRuntimes() {
+        var status = PeerStatus(peerId: "p1", machine: MachineIdentity(id: "m1", name: "box"), online: true)
+        status.assistantRuntimes = ["codex": "agtop", "claude": "tmux"]
+        let choice = MachineDirectory.choices(sshMachines: [], peers: [status]).first
+        #expect(choice?.masterRuntime(for: .codex) == .rush)
+        #expect(choice?.masterRuntime(for: .claude) == .tmux)
+        let silent = PeerStatus(peerId: "p2", machine: MachineIdentity(id: "m2", name: "old"), online: true)
+        #expect(MachineDirectory.choices(sshMachines: [], peers: [silent]).first?.masterRuntime(for: .codex) == nil)
+    }
+
     @Test("A command template or a service launcher becomes the binary rush runs")
     func wrapperCommand() {
         #expect(RushLaunchPlanner.wrapperCommand(template: nil, service: nil) == nil)

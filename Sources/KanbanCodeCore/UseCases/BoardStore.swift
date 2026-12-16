@@ -2742,6 +2742,7 @@ public enum Reducer {
                     }
                     link.parentCardId = existing.parentCardId
                     link.modelOverride = existing.modelOverride
+                    link.runtime = existing.runtime
                     link.selfCompactContextThresholdTokens = existing.selfCompactContextThresholdTokens
                     // The machine record is written by the supervisor, never
                     // by the reconciler. A snapshot taken before the machine
@@ -3592,6 +3593,18 @@ public final class BoardStore: @unchecked Sendable {
     }
 
     // MARK: - Eager settings load
+
+    /// The runtime this machine runs each rush-capable assistant's cards
+    /// in, as peers are told it (`LinksPage.assistantRuntimes`). nil when
+    /// the settings cannot be read.
+    public func localAssistantRuntimes() async -> [String: String]? {
+        guard let settings = try? await settingsStore?.read() else { return nil }
+        var out: [String: String] = [:]
+        for assistant in CodingAssistant.allCases where assistant.rushAgent != nil {
+            out[assistant.rawValue] = settings.runtime(for: assistant).rawValue
+        }
+        return out
+    }
 
     /// Load settings and cached links immediately — populates project list
     /// and cards before the full reconcile finishes.

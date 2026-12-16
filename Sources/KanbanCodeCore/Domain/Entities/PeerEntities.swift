@@ -137,6 +137,10 @@ public struct PeerStatus: Codable, Sendable, Equatable {
     /// The peer's Remote Control URL, to tell an ssh machine that is the
     /// same host.
     public var url: String?
+    /// The runtime the peer runs each assistant's cards in by default
+    /// (`LinksPage.assistantRuntimes`), nil until a peer that reports it
+    /// answered.
+    public var assistantRuntimes: [String: String]?
 
     public init(
         peerId: String,
@@ -175,6 +179,10 @@ public struct LinksPage: Codable, Sendable, Equatable {
     /// serving master's cards use, so a master that has no checkout of a
     /// repository can still look up its pull requests.
     public var repoSlugs: [String: String]?
+    /// The runtime ("tmux", or "agtop" for rush) the serving master runs
+    /// each assistant's cards in when a card picks none, by assistant.
+    /// Masters from before it leave it out.
+    public var assistantRuntimes: [String: String]?
 
     public init(machine: MachineIdentity, epoch: String, seq: Int, full: Bool, links: [Link], repoSlugs: [String: String]? = nil) {
         self.machine = machine

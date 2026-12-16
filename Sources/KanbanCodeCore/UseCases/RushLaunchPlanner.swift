@@ -28,6 +28,7 @@ public enum RushLaunchPlanner {
         case remote
         case commandOverride
         case notInstalled
+        case wrappedCLI
 
         public var reason: String {
             switch self {
@@ -35,6 +36,7 @@ public enum RushLaunchPlanner {
             case .remote: "remote cards run on tmux"
             case .commandOverride: "a custom command runs on tmux"
             case .notInstalled: "rush is not installed"
+            case .wrappedCLI: "a command template or API service runs on tmux on that machine"
             }
         }
     }
@@ -135,5 +137,129 @@ public enum RushLaunchPlanner {
             binary: binary,
             meta: ["kanban_card": cardId, RushSessionName.metaKey: RushSessionName.name(sessionId: sessionId)]
         )
+    }
+}
+
+// MARK: - "Run in" of the New Task dialog
+
+/// What the New Task dialog's "Run in" row offers for a card, and the
+/// command its preview shows, from the same rules the launch follows.
+public enum RunInPlanner {
+    /// Where the card is about to run.
+    public enum Target: Equatable, Sendable {
+        /// This master. `rushInstalled` is whether rush is on this machine.
+        case here(machineDefault: SessionRuntime, rushInstalled: Bool)
+        /// An ssh machine this master drives. The runtime comes from this
+        /// master's settings; a command template or API service that wraps
+        /// the CLI keeps it on tmux there.
+        case sshMachine(machineDefault: SessionRuntime, wrapsCLI: Bool)
+        /// A machine that runs a master of its own, which decides. Its
+        /// default is nil when it did not say.
+        case peerMaster(machineDefault: SessionRuntime?)
+        /// A remote that only runs tmux: a boxd machine, or a mutagen remote.
+        case tmuxOnly(reason: String)
+    }
+
+    public struct Plan: Equatable, Sendable {
+        /// False when the row has nothing to offer: the assistant never
+        /// runs on rush.
+        public var visible: Bool
+        /// Why the picker is off, or nil when it can be changed.
+        public var disabledReason: String?
+        /// The target's own runtime for the assistant, nil when unknown.
+        public var machineDefault: SessionRuntime?
+        /// What the launch will run: `.rush`, `.tmux`, or a fallback to
+        /// tmux with its reason. nil when it depends on a machine default
+        /// the app does not know.
+        public var choice: RushLaunchPlanner.Choice?
+
+        /// The label of the "machine default" entry of the picker.
+        public var defaultLabel: String {
+            guard let machineDefault else { return "Machine default" }
+            return "\(machineDefault.displayName) (machine default)"
+        }
+
+        /// True when the command preview shows `rush session start`.
+        public var runsOnRush: Bool { choice == .rush }
+    }
+
+    public static func plan(
+        assistant: CodingAssistant,
+        override: SessionRuntime?,
+        target: Target,
+        commandOverride: String?
+    ) -> Plan {
+        guard assistant.rushAgent != nil else {
+            return Plan(visible: false, disabledReason: nil, machineDefault: .tmux, choice: .tmux)
+        }
+        let customCommand = commandOverride.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+        switch target {
+        case .tmuxOnly(let reason):
+            return Plan(visible: true, disabledReason: reason, machineDefault: .tmux, choice: .tmux)
+        case .here(let machineDefault, let rushInstalled):
+            let choice = RushLaunchPlanner.choose(
+                assistant: assistant, runtime: override ?? machineDefault, remote: false,
+                commandOverride: commandOverride, rushInstalled: rushInstalled)
+            return Plan(visible: true,
+                        disabledReason: customCommand ? RushLaunchPlanner.Fallback.commandOverride.reason : nil,
+                        machineDefault: machineDefault, choice: choice)
+        case .sshMachine(let machineDefault, let wrapsCLI):
+            var choice = RushLaunchPlanner.choose(
+                assistant: assistant, runtime: override ?? machineDefault, remote: false,
+                commandOverride: commandOverride, rushInstalled: true)
+            if choice == .rush, wrapsCLI { choice = .fallback(.wrappedCLI) }
+            return Plan(visible: true,
+                        disabledReason: customCommand ? RushLaunchPlanner.Fallback.commandOverride.reason : nil,
+                        machineDefault: machineDefault, choice: choice)
+        case .peerMaster(let machineDefault):
+            if customCommand {
+                return Plan(visible: true, disabledReason: RushLaunchPlanner.Fallback.commandOverride.reason,
+                            machineDefault: machineDefault, choice: .fallback(.commandOverride))
+            }
+            guard let runtime = override ?? machineDefault else {
+                return Plan(visible: true, disabledReason: nil, machineDefault: nil, choice: nil)
+            }
+            return Plan(visible: true, disabledReason: nil, machineDefault: machineDefault,
+                        choice: runtime == .rush ? .rush : .tmux)
+        }
+    }
+
+    /// The `rush session start` line a card launch runs, from the same
+    /// builders as the launch (`RushLaunchPlanner.request`,
+    /// `RushCliAdapter.startArguments`). The prompt goes on stdin and the
+    /// card's own environment and meta are left out.
+    public static func rushCommandPreview(
+        assistant: CodingAssistant,
+        cwd: String,
+        skipPermissions: Bool,
+        model: String?,
+        binary: String?
+    ) -> String {
+        var request = RushLaunchPlanner.request(
+            cardId: "", cwd: cwd, sessionId: "<new-session-id>", resume: false, name: nil,
+            prompt: nil, imagePaths: [], extraEnv: [:], skipPermissions: skipPermissions,
+            model: model, binary: binary, assistant: assistant)
+        request.env = [:]
+        request.meta = [:]
+        var args = RushCliAdapter.startArguments(request, promptFile: "-", rush: true)
+        if args.last == "--json" { args.removeLast() }
+        var lines = ["rush " + args.prefix(2).joined(separator: " ")]
+        var i = 2
+        while i < args.count {
+            var line = args[i]
+            if i + 1 < args.count, !args[i + 1].hasPrefix("--") {
+                line += " " + quoted(args[i + 1])
+                i += 1
+            }
+            lines.append(line)
+            i += 1
+        }
+        // Flag pairs on one line each, like the tmux preview.
+        return lines.joined(separator: " \\\n  ")
+    }
+
+    private static func quoted(_ value: String) -> String {
+        let plain = value.allSatisfy { $0.isLetter || $0.isNumber || "-_./~<>:=@+".contains($0) }
+        return plain ? value : RushCliAdapter.shellQuote(value)
     }
 }

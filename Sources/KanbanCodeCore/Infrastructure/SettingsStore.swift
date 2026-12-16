@@ -189,8 +189,14 @@ public struct Settings: Codable, Sendable {
     /// What runs the main session of a new or resumed card. Only Claude and
     /// Codex can run in rush.
     public func runtime(for assistant: CodingAssistant) -> SessionRuntime {
+        runtime(for: assistant, card: nil)
+    }
+
+    /// The runtime of a card: the one picked for the card when it has one,
+    /// else this machine's setting for its assistant.
+    public func runtime(for assistant: CodingAssistant, card override: SessionRuntime?) -> SessionRuntime {
         guard assistant.rushAgent != nil else { return .tmux }
-        return assistantRuntimes[assistant.rawValue] ?? .tmux
+        return override ?? assistantRuntimes[assistant.rawValue] ?? .tmux
     }
 
     public func commandTemplate(for assistant: CodingAssistant, remote: Bool) -> String? {

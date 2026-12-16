@@ -463,6 +463,18 @@ describe("kanban remote task / send / interrupt / resume", () => {
     assert.equal(JSON.parse(r.out).column, "backlog");
   });
 
+  test("task --runtime picks rush or tmux for the card", async () => {
+    let r = await run(["task", "--project", "langwatch", "--runtime", "rush", "do", "it"]);
+    assert.equal(r.code, 0, r.err);
+    assert.equal((state.tasks[0] as { runtime?: string }).runtime, "rush");
+    r = await run(["task", "--project", "langwatch", "do", "it"]);
+    assert.equal(r.code, 0, r.err);
+    assert.equal((state.tasks[1] as { runtime?: string }).runtime, undefined);
+    r = await run(["task", "--project", "langwatch", "--runtime", "docker", "do", "it"]);
+    assert.notEqual(r.code, 0);
+    assert.equal(state.tasks.length, 2);
+  });
+
   test("task from inside an agent session asks as an agent; --origin overrides", async () => {
     let r = await run(["task", "--project", "langwatch", "do", "it"], { env: { CLAUDECODE: "1" } });
     assert.equal(r.code, 0, r.err);
