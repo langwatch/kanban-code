@@ -15,6 +15,9 @@ struct NewTaskSheet: View {
     @State private var prompt = ""
     @State private var useWorktree = false
     @State private var worktreeName = ""
+    /// nil sends nothing: the machine runs its own default.
+    @State private var assistant: String?
+    @State private var runtime: String?
     @State private var isLaunching = false
     @State private var error: String?
     @FocusState private var promptFocused: Bool
@@ -33,6 +36,33 @@ struct NewTaskSheet: View {
     }
 
     private var projects: [RemoteProject] { board?.board?.projects ?? [] }
+
+    /// What the machine says a task runs with when it picks nothing. A
+    /// master from before it reports nothing, and then the pickers offer
+    /// "Default", which sends no value.
+    private var launchDefaults: RemoteMachine? { board?.board?.machine ?? board?.machine }
+
+    private var assistantOptions: [String] {
+        launchDefaults?.assistants ?? ["claude", "codex", "gemini"]
+    }
+
+    /// Whether the picked assistant can run in rush on the machine. Only
+    /// Claude and Codex can; a machine that reports runtimes lists them.
+    private var offersRuntime: Bool {
+        if let runtimes = launchDefaults?.assistantRuntimes {
+            return assistant.map { runtimes[$0] != nil } ?? false
+        }
+        return assistant == nil || assistant == "claude" || assistant == "codex"
+    }
+
+    private static func assistantName(_ raw: String) -> String {
+        switch raw {
+        case "claude": "Claude"
+        case "codex": "Codex"
+        case "gemini": "Gemini"
+        default: raw.capitalized
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -66,6 +96,28 @@ struct NewTaskSheet: View {
                             }
                         }
                         .accessibilityIdentifier("projectPicker")
+                    }
+                }
+
+                Section {
+                    Picker("Assistant", selection: $assistant) {
+                        if launchDefaults?.defaultAssistant == nil {
+                            Text("Default").tag(String?.none)
+                        }
+                        ForEach(assistantOptions, id: \.self) { raw in
+                            Text(Self.assistantName(raw)).tag(Optional(raw))
+                        }
+                    }
+                    .accessibilityIdentifier("assistantPicker")
+                    if offersRuntime {
+                        Picker("Run in", selection: $runtime) {
+                            if launchDefaults?.assistantRuntimes == nil {
+                                Text("Default").tag(String?.none)
+                            }
+                            Text("rush").tag(Optional("rush"))
+                            Text("tmux").tag(Optional("tmux"))
+                        }
+                        .accessibilityIdentifier("runtimePicker")
                     }
                 }
 
@@ -116,12 +168,22 @@ struct NewTaskSheet: View {
             .onAppear {
                 if machineID == nil { machineID = machines.first?.server.id }
                 pickProject(named: lastProject)
+                pickMachineDefaults()
                 promptFocused = true
             }
             .onChange(of: machineID) { old, _ in
                 // The same project on the other machine, by name.
                 let before = fleet.masters.first { $0.server.id == old }?.board?.projects ?? []
                 pickProject(named: before.first { $0.path == projectPath }?.name ?? lastProject)
+                pickMachineDefaults()
+            }
+            .onChange(of: launchDefaults) { old, new in
+                // The live board reached the sheet after a cached one
+                // without the machine's defaults.
+                if old?.assistantRuntimes == nil, new?.assistantRuntimes != nil { pickMachineDefaults() }
+            }
+            .onChange(of: assistant) { _, _ in
+                runtime = defaultRuntime
             }
         }
         .presentationDetents([.large])
@@ -130,6 +192,24 @@ struct NewTaskSheet: View {
     private func pickProject(named name: String) {
         guard !projects.contains(where: { $0.path == projectPath }) else { return }
         projectPath = projects.first { $0.name == name }?.path ?? projects.first?.path ?? ""
+    }
+
+    /// The machine's default assistant and its runtime.
+    private func pickMachineDefaults() {
+        let options = assistantOptions
+        if let preferred = launchDefaults?.defaultAssistant {
+            assistant = options.contains(preferred) ? preferred : options.first
+        } else {
+            assistant = nil
+        }
+        runtime = defaultRuntime
+    }
+
+    /// The runtime the machine runs the picked assistant in, nil when it
+    /// does not say.
+    private var defaultRuntime: String? {
+        guard let assistant else { return nil }
+        return launchDefaults?.assistantRuntimes?[assistant]
     }
 
     private var canLaunch: Bool {
@@ -145,7 +225,9 @@ struct NewTaskSheet: View {
             project: projectPath,
             prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
             worktree: useWorktree ? worktreeName.trimmingCharacters(in: .whitespaces) : nil,
-            human: true
+            assistant: assistant,
+            human: true,
+            runtime: offersRuntime ? runtime : nil
         )
         Task {
             defer { isLaunching = false }

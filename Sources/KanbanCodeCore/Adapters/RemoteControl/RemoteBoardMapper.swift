@@ -12,6 +12,8 @@ public enum RemoteBoardMapper {
         machine: MachineIdentity? = nil,
         machineNames: [String: String] = [:],
         conversations: [String: [RemoteConversation]] = [:],
+        settings: Settings? = nil,
+        defaultAssistant: CodingAssistant? = nil,
         generatedAt: Date = Date()
     ) -> RemoteBoard {
         RemoteBoard(
@@ -21,7 +23,27 @@ public enum RemoteBoardMapper {
             }.sorted(by: order),
             projects: projects.map { RemoteProject(path: $0.path, name: $0.name) },
             generatedAt: generatedAt,
-            machine: machine.map { RemoteMachine(id: $0.id, name: $0.name) }
+            machine: machine.map { Self.machine($0, settings: settings, defaultAssistant: defaultAssistant) }
+        )
+    }
+
+    /// The serving master with what a new task there runs with when it
+    /// picks nothing: its enabled assistants, its default one and each
+    /// rush-capable assistant's runtime. Without settings it is the bare
+    /// identity.
+    public static func machine(_ identity: MachineIdentity, settings: Settings?,
+                               defaultAssistant: CodingAssistant?) -> RemoteMachine {
+        guard let settings else { return RemoteMachine(id: identity.id, name: identity.name) }
+        var runtimes: [String: String] = [:]
+        for assistant in CodingAssistant.allCases where assistant.rushAgent != nil {
+            runtimes[assistant.rawValue] = settings.runtime(for: assistant).displayName
+        }
+        return RemoteMachine(
+            id: identity.id,
+            name: identity.name,
+            assistants: settings.enabledAssistants.map(\.rawValue),
+            defaultAssistant: defaultAssistant?.rawValue,
+            assistantRuntimes: runtimes
         )
     }
 

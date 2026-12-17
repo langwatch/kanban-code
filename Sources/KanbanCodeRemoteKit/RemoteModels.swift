@@ -211,10 +211,24 @@ public struct RemoteMachine: Codable, Sendable, Equatable, Hashable, Identifiabl
     /// Stable id, `~/.kanban-code/machine.json` on the master.
     public var id: String
     public var name: String
+    /// The assistants the master has enabled ("claude", "codex",
+    /// "gemini"), the ones `assistant` of POST /v1/tasks can pick there.
+    /// Masters from before it leave it out.
+    public var assistants: [String]?
+    /// The assistant a task runs with when it names none.
+    public var defaultAssistant: String?
+    /// The runtime ("rush" or "tmux") the master runs each assistant's
+    /// cards in when a task picks none. Only assistants that can run in
+    /// rush are listed; the others always run in tmux.
+    public var assistantRuntimes: [String: String]?
 
-    public init(id: String, name: String) {
+    public init(id: String, name: String, assistants: [String]? = nil, defaultAssistant: String? = nil,
+                assistantRuntimes: [String: String]? = nil) {
         self.id = id
         self.name = name
+        self.assistants = assistants
+        self.defaultAssistant = defaultAssistant
+        self.assistantRuntimes = assistantRuntimes
     }
 }
 

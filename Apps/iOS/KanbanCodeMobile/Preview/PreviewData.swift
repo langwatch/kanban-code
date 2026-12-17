@@ -33,7 +33,8 @@ enum PreviewData {
 
     static let boxBoard: RemoteBoard = {
         let now = Date.now
-        let box = RemoteMachine(id: "machine_box", name: "rchaves-platform")
+        let box = RemoteMachine(id: "machine_box", name: "rchaves-platform", assistants: ["claude", "codex"],
+                                defaultAssistant: "codex", assistantRuntimes: ["claude": "tmux", "codex": "rush"])
         return RemoteBoard(cards: [
             RemoteCard(id: "b1", title: "Nightly data backfill", column: .inProgress, projectName: "langwatch",
                        runtime: .tmux, isLive: true, isBusy: true, lastActivity: now.addingTimeInterval(-1600),

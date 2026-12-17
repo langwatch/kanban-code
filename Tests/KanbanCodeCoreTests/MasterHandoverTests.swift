@@ -1571,6 +1571,27 @@ struct CardRuntimeTests {
         #expect(rush.calls().contains("--agent codex"))
     }
 
+    @Test("the board tells the phone what a new task runs with when it picks nothing")
+    func boardReportsLaunchDefaults() async throws {
+        let root = (NSTemporaryDirectory() as NSString).appendingPathComponent("card-runtime-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let rush = try RushTests.FakeRush(name: "rush")
+        defer { rush.cleanup() }
+        var settings = Settings()
+        settings.enabledAssistants = [.claude, .codex]
+        settings.assistantRuntimes = ["codex": .rush]
+        let (box, _) = try await master(root: root, rush: rush, settings: settings)
+        await box.store.loadLocalLinks()
+
+        let machine = try #require(await MasterRemoteControlHost(engine: box.engine).board().machine)
+        #expect(machine.assistants == ["claude", "codex"])
+        #expect(machine.defaultAssistant == "claude")
+        #expect(machine.assistantRuntimes == ["claude": "tmux", "codex": "rush"])
+        // Older phones and masters still read each other's boards.
+        let bare = try JSONDecoder().decode(RemoteMachine.self, from: Data(#"{"id":"m","name":"box"}"#.utf8))
+        #expect(bare.assistants == nil && bare.assistantRuntimes == nil)
+    }
+
     @Test("the picked runtime travels with the card to other masters")
     func runtimeSyncs() throws {
         #expect(LinkSync.sharedFieldNames.contains("runtime"))

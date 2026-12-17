@@ -45,6 +45,7 @@ public final class MasterRemoteControlHost: RemoteControlHost, @unchecked Sendab
     }
 
     public func board() async -> RemoteBoard {
+        let settings = try? await engine.settingsStore.read()
         let board = await MainActor.run {
             RemoteBoardMapper.board(
                 cards: store.state.cards,
@@ -53,7 +54,9 @@ public final class MasterRemoteControlHost: RemoteControlHost, @unchecked Sendab
                 rushQueues: store.state.rushQueues,
                 machine: store.state.localMachineIdentity,
                 machineNames: store.state.peerMachineNames,
-                conversations: store.state.conversations
+                conversations: store.state.conversations,
+                settings: settings,
+                defaultAssistant: engine.platform.defaultAssistant()
             )
         }
         await watchRushQueues()

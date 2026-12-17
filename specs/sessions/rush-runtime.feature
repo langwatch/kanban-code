@@ -165,3 +165,15 @@ Feature: rush session runtime
     When I run "kanban remote task --project app --assistant codex --runtime rush 'reply ok'"
     Then POST /v1/tasks gets "runtime": "rush" and the card runs on rush
     And "--runtime docker" is refused before anything is sent
+
+  Scenario: The phone picks the assistant and where the card runs
+    Given the master "rchaves-platform" runs Claude Code on rush and Codex on tmux
+    When I open New task on the phone and pick that machine
+    Then "Assistant" shows its default assistant and "Run in" shows "rush"
+    When I pick Codex
+    Then "Run in" goes back to that machine's default for Codex, "tmux"
+    When I pick Gemini
+    Then there is no "Run in" row
+    When I launch
+    Then POST /v1/tasks gets the picked "assistant" and "runtime"
+    And a master from before this reports no defaults, so both rows offer "Default", which sends nothing

@@ -35,7 +35,9 @@ struct DemoOptions {
 
     static func machine(_ spec: String) -> RemoteMachine {
         let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
-        return RemoteMachine(id: parts[0], name: parts.count > 1 ? parts[1] : parts[0])
+        return RemoteMachine(id: parts[0], name: parts.count > 1 ? parts[1] : parts[0],
+                             assistants: ["claude", "codex", "gemini"], defaultAssistant: "claude",
+                             assistantRuntimes: ["claude": "rush", "codex": "tmux"])
     }
 
     static func parse(_ args: [String]) -> DemoOptions {
