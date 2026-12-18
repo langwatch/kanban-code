@@ -128,21 +128,7 @@ struct PRBadgeButton: View {
     }
 
     private func openPullRequest() {
-        if let url = resolvedPRURL(pr, githubBaseURL: githubBaseURL) {
-            NSWorkspace.shared.open(url)
-            return
-        }
-
-        guard let projectPath else { return }
-        Task {
-            guard let base = await GitRemoteResolver.shared.githubBaseURL(for: projectPath),
-                  let url = URL(string: GitRemoteResolver.prURL(base: base, number: pr.number)) else {
-                return
-            }
-            _ = await MainActor.run {
-                NSWorkspace.shared.open(url)
-            }
-        }
+        openPullRequestLink(pr, githubBaseURL: githubBaseURL, projectPath: projectPath)
     }
 }
 
@@ -202,20 +188,66 @@ struct PRToolbarButton: View {
     }
 
     private func openPullRequest() {
-        if let url = resolvedPRURL(pr, githubBaseURL: githubBaseURL) {
-            NSWorkspace.shared.open(url)
+        openPullRequestLink(pr, githubBaseURL: githubBaseURL, projectPath: projectPath)
+    }
+}
+
+/// Opens a pull request in the browser, resolving its URL from the project's
+/// git remote when the link has none.
+@MainActor
+func openPullRequestLink(_ pr: PRLink, githubBaseURL: String? = nil, projectPath: String?) {
+    if let url = resolvedPRURL(pr, githubBaseURL: githubBaseURL) {
+        NSWorkspace.shared.open(url)
+        return
+    }
+    guard let projectPath else { return }
+    Task {
+        guard let base = await GitRemoteResolver.shared.githubBaseURL(for: projectPath),
+              let url = URL(string: GitRemoteResolver.prURL(base: base, number: pr.number)) else {
             return
         }
-
-        guard let projectPath else { return }
-        Task {
-            guard let base = await GitRemoteResolver.shared.githubBaseURL(for: projectPath),
-                  let url = URL(string: GitRemoteResolver.prURL(base: base, number: pr.number)) else {
-                return
-            }
-            _ = await MainActor.run {
-                NSWorkspace.shared.open(url)
-            }
+        _ = await MainActor.run {
+            NSWorkspace.shared.open(url)
         }
+    }
+}
+
+/// The "+N" pill of the card toolbar: lists the pull requests that do not get
+/// a pill of their own.
+struct PRToolbarOverflowMenu: View {
+    let prs: [PRLink]
+    var githubBaseURL: String?
+    var projectPath: String?
+
+    var body: some View {
+        Menu {
+            ForEach(prs, id: \.number) { pr in
+                Button(menuTitle(pr)) {
+                    openPullRequestLink(pr, githubBaseURL: githubBaseURL, projectPath: projectPath)
+                }
+            }
+        } label: {
+            Text(verbatim: "+\(prs.count)")
+                .font(.app(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.secondary.opacity(0.12), in: Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help("\(prs.count) more pull requests")
+    }
+
+    private func menuTitle(_ pr: PRLink) -> String {
+        var parts = ["#\(pr.number)"]
+        if let status = pr.status {
+            parts.append(status.rawValue.replacingOccurrences(of: "_", with: " "))
+        }
+        if let title = pr.title, !title.isEmpty {
+            parts.append(title)
+        }
+        return parts.joined(separator: "  ")
     }
 }

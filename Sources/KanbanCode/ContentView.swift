@@ -1705,12 +1705,11 @@ struct ContentView: View {
                 }
 
                 if tbVis.showExpandedCardInfo, let card = store.state.selectedCard {
-                    // Open pull requests sit with the title on the left, where
-                    // the toolbar never folds them away; merged and closed ones
-                    // go right, free to compress into the overflow menu.
-                    let sortedPRs = card.link.prLinks.sortedByPRDisplayPriority
-                    let openPRs = sortedPRs.filter { $0.status != .merged && $0.status != .closed }
-                    let donePRs = sortedPRs.filter { $0.status == .merged || $0.status == .closed }
+                    // Pull requests sit with the title on the left. Only a few
+                    // show as pills, the rest live in a "+N" menu: the split
+                    // never depends on the toolbar width, so the toolbar has
+                    // no measure and re-layout loop and no squeezed pills.
+                    let prLayout = PRToolbarLayout(prLinks: card.link.prLinks)
 
                     ToolbarItemGroup(placement: .navigation) {
                         // The tabs of the card live in the "..." menu: a
@@ -1721,6 +1720,7 @@ struct ContentView: View {
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                                 .frame(maxWidth: 480)
+                                .layoutPriority(-1)
 
                             if card.link.cardLabel == .session {
                                 Text(card.relativeTime)
@@ -1729,18 +1729,14 @@ struct ContentView: View {
                                     .fixedSize()
                             }
 
-                            ForEach(openPRs, id: \.number) { pr in
+                            ForEach(prLayout.pills, id: \.number) { pr in
                                 PRToolbarButton(pr: pr, projectPath: card.link.projectPath)
+                                    .fixedSize()
                             }
-                        }
-                    }
 
-                    if !donePRs.isEmpty {
-                        ToolbarItem(placement: .primaryAction) {
-                            HStack(spacing: 6) {
-                                ForEach(donePRs, id: \.number) { pr in
-                                    PRToolbarButton(pr: pr, projectPath: card.link.projectPath)
-                                }
+                            if !prLayout.overflow.isEmpty {
+                                PRToolbarOverflowMenu(prs: prLayout.overflow, projectPath: card.link.projectPath)
+                                    .fixedSize()
                             }
                         }
                     }
