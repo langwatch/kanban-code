@@ -105,7 +105,7 @@ public final class RoutingTmuxAdapter: TmuxManagerPort, @unchecked Sendable {
 
     private static func session(of host: RushSessionInfo) -> TmuxSession {
         TmuxSession(name: RushSessionName.name(for: host), path: host.cwd, rushQueue: host.queue, rushNeeds: host.blockedOn, rushLimit: host.usageLimit(),
-                    rushSessionId: host.ownConversationId)
+                    rushSessionId: host.ownConversationId, rushError: host.turnError)
     }
 
     public func createSession(name: String, path: String, command: String?) async throws {

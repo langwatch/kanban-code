@@ -135,6 +135,9 @@ public final class AppState: @unchecked Sendable {
     /// The usage limit each rush host's assistant stopped on, by session
     /// name, while it holds.
     public var rushLimits: [String: RemoteUsageLimit] = [:] { didSet { cardInputsVersion &+= 1 } }
+    /// The error each rush host's last turn ended on, by session name,
+    /// while no turn runs.
+    public var rushErrors: [String: RushTurnError] = [:]
     /// What each card's chat composer offers after `/`, as last read from
     /// the master that owns the card.
     public var slashCommands: [String: [RemoteSlashCommand]] = [:]
@@ -846,6 +849,7 @@ public enum Action: Sendable {
     case rushNeedsScanned([String: String])
     /// The usage limits of the rush hosts, by session name.
     case rushLimitsScanned([String: RemoteUsageLimit])
+    case rushErrorsScanned([String: RushTurnError])
     /// The slash commands of a card's chat, read from its owner.
     case slashCommandsLoaded(cardId: String, commands: [RemoteSlashCommand])
     /// One rush host's queue, read after acting on it.
@@ -2643,6 +2647,10 @@ public enum Reducer {
             if state.rushLimits != limits { state.rushLimits = limits }
             return []
 
+        case .rushErrorsScanned(let errors):
+            if state.rushErrors != errors { state.rushErrors = errors }
+            return []
+
         case .slashCommandsLoaded(let cardId, let commands):
             if state.slashCommands[cardId] != commands { state.slashCommands[cardId] = commands }
             return []
@@ -3418,6 +3426,15 @@ public final class BoardStore: @unchecked Sendable {
         return limits
     }
 
+    /// The errors rush hosts in a session scan ended their last turn on, by session name.
+    nonisolated static func rushErrors(in sessions: [TmuxSession]) -> [String: RushTurnError] {
+        var errors: [String: RushTurnError] = [:]
+        for session in sessions {
+            if let error = session.rushError { errors[session.name] = error }
+        }
+        return errors
+    }
+
     /// What the blocked rush hosts in a session scan wait on, by session name.
     nonisolated static func rushNeeds(in sessions: [TmuxSession]) -> [String: String] {
         var needs: [String: String] = [:]
@@ -3682,6 +3699,7 @@ public final class BoardStore: @unchecked Sendable {
                 dispatch(.rushQueuesScanned(Self.rushQueues(in: live)))
                 dispatch(.rushNeedsScanned(Self.rushNeeds(in: live)))
                 dispatch(.rushLimitsScanned(Self.rushLimits(in: live)))
+                dispatch(.rushErrorsScanned(Self.rushErrors(in: live)))
             }
 
             let t1 = ContinuousClock.now
@@ -3870,6 +3888,7 @@ public final class BoardStore: @unchecked Sendable {
                 dispatch(.rushQueuesScanned(Self.rushQueues(in: tmuxSessions)))
                 dispatch(.rushNeedsScanned(Self.rushNeeds(in: tmuxSessions)))
                 dispatch(.rushLimitsScanned(Self.rushLimits(in: tmuxSessions)))
+                dispatch(.rushErrorsScanned(Self.rushErrors(in: tmuxSessions)))
                 let currentNames = Set(tmuxSessions.map(\.name))
                 let home = (NSHomeDirectory() as NSString).appendingPathComponent(".kanban-code")
                 // The disk snapshot covers the first pass of a fresh app run:

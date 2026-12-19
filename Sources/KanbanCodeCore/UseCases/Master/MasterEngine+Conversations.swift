@@ -165,6 +165,60 @@ extension MasterEngine {
         }
     }
 
+    /// Writes a notice into each conversation of this master's cards whose
+    /// last message is the human's and that the agent will not answer: its
+    /// turn ended on an error, its assistant stopped on a usage limit, or
+    /// its session ended. It reads only what the board already scanned
+    /// from rush, so it is cheap to run on every watcher pass. The notice
+    /// takes an id from the message it answers, so it is written once.
+    public func noticeFailedConversationTurns(now: Date = .now) {
+        let state = store.state
+        var waits: [String: String] = [:]
+        for (cardId, conversations) in state.conversations where !isForeign(cardId) {
+            let open = conversations.filter { conversation in
+                let age = now.timeIntervalSince(conversation.updatedAt)
+                return conversation.lastRole == .human && !conversation.archived
+                    && age >= ConversationTurnNotice.grace && age <= ConversationTurnNotice.maxAge
+            }
+            guard !open.isEmpty, let link = state.links[cardId] else { continue }
+            // Messages still on their way are not the agent's to answer yet.
+            let unsent = Set((link.queuedPrompts ?? []).map(\.id))
+                .union((state.conversationOutbox[cardId] ?? []).map(\.id))
+                .union((state.failedPrompts[cardId] ?? []).map(\.id))
+            let session = link.tmuxLink?.sessionName
+            let live = session.map { state.tmuxSessions.contains($0) } ?? false
+            if let session, live, state.rushQueues[session]?.isEmpty == false { continue }
+            let threads = conversationStore.threads(cardId: cardId)
+            for conversation in open {
+                guard let message = threads.first(where: { $0.summary.id == conversation.id })?.messages.last,
+                      message.role == .human, !unsent.contains(message.id) else { continue }
+                let key = "\(cardId)/\(conversation.id)/\(message.id)"
+                let seenOn = conversationWaits[key]
+                let failure = ConversationTurnNotice.failure(
+                    for: message,
+                    error: live ? session.flatMap { state.rushErrors[$0] } : nil,
+                    limit: live ? session.flatMap { state.rushLimits[$0] } : nil,
+                    stopped: seenOn.map { !state.tmuxSessions.contains($0) } ?? false,
+                    now: now)
+                guard let failure else {
+                    if let session, live { waits[key] = session } else if let seenOn { waits[key] = seenOn }
+                    continue
+                }
+                let text = ConversationTurnNotice.text(failure, assistant: link.effectiveAssistant.displayName, now: now)
+                do {
+                    try appendConversation(cardId: cardId, [
+                        .notice(conversation.id, id: ConversationTurnNotice.id(answering: message.id), text: text, at: now)
+                    ])
+                    KanbanCodeLog.warn("conversations", "card \(cardId.prefix(12)): \(conversation.id) not answered: \(text)")
+                } catch {
+                    waits[key] = seenOn ?? session
+                    KanbanCodeLog.warn("conversations", "card \(cardId.prefix(12)): could not write a notice: \(error)")
+                }
+            }
+        }
+        conversationWaits = waits
+    }
+
     /// Reloads every log that changed since the last pass: the CLI appends
     /// the agent's replies from the session, and the mirror copies the
     /// logs of other masters' cards.
@@ -184,6 +238,7 @@ extension MasterEngine {
                 await reloadConversationsInBackground(cardId: cardId)
             }
             failUnconfirmedMessages()
+            noticeFailedConversationTurns()
             try? await Task.sleep(for: interval)
         }
     }

@@ -40,6 +40,10 @@ public final class MasterEngine {
     var forwardedPromptIds: Set<String> = []
     /// Conversation messages whose send to the card's owner is running.
     var conversationSends: Set<String> = []
+    /// The session each conversation's unanswered human message was seen
+    /// live on, by "card/conversation/message", so a session that ends
+    /// before it answers gets a notice (`noticeFailedConversationTurns`).
+    var conversationWaits: [String: String] = [:]
 
     /// Card sync with the other masters; nil when there are none.
     public var peerSync: PeerSync?

@@ -114,14 +114,24 @@ public struct RemoteConversationMessage: Codable, Sendable, Equatable, Identifia
     /// Paths of the images sent with the message, on the master that owns
     /// the card. Another machine shows them only when it can read them.
     public var images: [String]?
+    /// Kanban wrote it, not the agent: the agent's turn ended on an error
+    /// before it answered (see `ConversationTurnNotice`). Its role is
+    /// `agent`, so a build that does not know notices shows it as the
+    /// agent's message and the conversation waits on the human.
+    public var notice: Bool?
 
-    public init(id: String, role: RemoteConversationRole, text: String, at: Date, images: [String]? = nil) {
+    public init(id: String, role: RemoteConversationRole, text: String, at: Date, images: [String]? = nil,
+                notice: Bool? = nil) {
         self.id = id
         self.role = role
         self.text = text
         self.at = at
         self.images = images?.isEmpty == true ? nil : images
+        self.notice = notice == true ? true : nil
     }
+
+    /// Kanban's notice that the agent could not answer.
+    public var isNotice: Bool { notice == true }
 }
 
 /// GET /v1/cards/{id}/conversations/{conv}
@@ -192,6 +202,8 @@ public struct ConversationEvent: Codable, Sendable, Equatable {
     /// On `created`: who wrote `quote`, and the agent's answer to it.
     public var quoteRole: RemoteConversationRole?
     public var quoteReply: String?
+    /// On `message`: Kanban's notice that the agent could not answer.
+    public var notice: Bool?
 
     public init(type: Kind, conv: String, at: Date = .now, id: String? = nil, role: RemoteConversationRole? = nil,
                 text: String? = nil, title: String? = nil, quote: String? = nil, by: String? = nil, archived: Bool? = nil,
@@ -222,6 +234,14 @@ public struct ConversationEvent: Codable, Sendable, Equatable {
     public static func message(_ conv: String, id: String, role: RemoteConversationRole, text: String, at: Date = .now,
                                images: [String]? = nil) -> Self {
         .init(type: .message, conv: conv, at: at, id: id, role: role, text: text, images: images)
+    }
+
+    /// Kanban's notice that the agent's turn ended on an error before it
+    /// answered: a message of role `agent`, marked as a notice.
+    public static func notice(_ conv: String, id: String, text: String, at: Date = .now) -> Self {
+        var event = Self(type: .message, conv: conv, at: at, id: id, role: .agent, text: text)
+        event.notice = true
+        return event
     }
 
     public static func title(_ conv: String, _ title: String, by: String = "human", at: Date = .now) -> Self {
@@ -370,7 +390,8 @@ public enum ConversationLog {
                     if let images = event.images { messages[index].images = images }
                 } else {
                     messageIndex[id] = messages.count
-                    messages.append(.init(id: id, role: role, text: text, at: event.at, images: event.images))
+                    messages.append(.init(id: id, role: role, text: text, at: event.at, images: event.images,
+                                          notice: event.notice))
                 }
             case .title:
                 let byAgent = event.by == "agent"
@@ -401,7 +422,7 @@ public enum ConversationLog {
                 id: id, title: title, createdAt: createdAt, updatedAt: last?.at ?? createdAt,
                 messageCount: messages.count, lastRole: last?.role, preview: last.map { ConversationLog.preview($0.text) },
                 unread: unread, waiting: last?.role == .agent, archived: archived, quote: quote,
-                replied: messages.contains { $0.role == .agent }, quoteRole: quoteRole, quoteReply: quoteReply)
+                replied: messages.contains { $0.role == .agent && !$0.isNotice }, quoteRole: quoteRole, quoteReply: quoteReply)
             return ConversationThread(summary: summary, messages: messages)
         }
     }

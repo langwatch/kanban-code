@@ -9,6 +9,7 @@ import {
   conversationLogPath,
   createConversation,
   foldConversations,
+  formatConversationDetail,
   formatConversationList,
   generateConversationId,
   isValidConversationId,
@@ -41,6 +42,25 @@ function link(id: string, extra: Partial<Link> = {}): Link {
 const lines = (...events: object[]) => events.map((event) => JSON.stringify(event)).join("\n") + "\n";
 
 describe("foldConversations", () => {
+  test("a notice Kanban wrote keeps its mark: the conversation waits on the human, the agent has not replied", () => {
+    const log = lines(
+      { type: "created", conv: "clever-tapir", at: "2026-12-19T10:00:00.000Z", by: "human", title: "Customer support" },
+      { type: "message", conv: "clever-tapir", id: "m1", role: "human", text: "Continue", at: "2026-12-19T10:00:01.000Z" },
+      {
+        type: "message", conv: "clever-tapir", id: "notice-m1", role: "agent", notice: true,
+        text: "Claude Code could not answer: its login expired, sign in again. Your message was not answered.",
+        at: "2026-12-19T10:00:09.000Z",
+      }
+    );
+    const [conversation] = foldConversations(log);
+    assert.deepEqual(conversation.messages.map((m) => m.notice ?? false), [false, true]);
+    const summary = summarizeConversation(conversation);
+    assert.equal(summary.waiting, true);
+    assert.equal(summary.replied, false);
+    const shown = formatConversationDetail({ conversation: summary, messages: conversation.messages });
+    assert.match(shown, /\] kanban: Claude Code could not answer/);
+  });
+
   test("builds titles, messages and the summary fields", () => {
     const log = lines(
       { type: "created", conv: "swift-otter", at: "2026-10-26T10:00:00.000Z", by: "human" },

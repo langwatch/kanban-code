@@ -32,6 +32,13 @@ public struct RushSessionInfo: Decodable, Sendable, Equatable {
     /// The plan usage limit the assistant stopped on, as rush last saw it.
     /// rush keeps it after it lifts: read it with `usageLimit(at:)`.
     public var limit: RemoteUsageLimit?
+    /// Why the host's last turn, or the last message it was given, failed,
+    /// as rush words it ("log in to continue: ..."). rush clears it when it
+    /// delivers the next message.
+    public var error: String?
+    /// When rush last changed the host's state, and when its last turn began.
+    public var updatedAt: Date?
+    public var turnBegan: Date?
 
     public init(id: String, sessionId: String, cwd: String, name: String? = nil, state: String, alive: Bool,
                 queue: [String] = []) {
@@ -45,7 +52,7 @@ public struct RushSessionInfo: Decodable, Sendable, Equatable {
         self.queue = queue
     }
 
-    enum CodingKeys: String, CodingKey { case id, sessionId, cwd, name, state, alive, sleeping, queue, hostPid, claudePid, meta, needs, model, limit, kind }
+    enum CodingKeys: String, CodingKey { case id, sessionId, cwd, name, state, alive, sleeping, queue, hostPid, claudePid, meta, needs, model, limit, kind, error, updatedAt, turnBegan }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -64,6 +71,18 @@ public struct RushSessionInfo: Decodable, Sendable, Equatable {
         model = try? c.decodeIfPresent(String.self, forKey: .model)
         kind = try? c.decodeIfPresent(String.self, forKey: .kind)
         limit = (try? c.decodeIfPresent(RushLimit.self, forKey: .limit))?.remote
+        error = try? c.decodeIfPresent(String.self, forKey: .error)
+        updatedAt = (try? c.decodeIfPresent(String.self, forKey: .updatedAt))?.flatMap(RushLimit.date)
+        turnBegan = (try? c.decodeIfPresent(String.self, forKey: .turnBegan))?.flatMap(RushLimit.date)
+    }
+
+    /// The error the host's last turn ended on, while no turn runs; nil
+    /// when the last turn went fine.
+    public var turnError: RushTurnError? {
+        guard let error = error?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty,
+              !["working", "starting", "blocked"].contains(state) else { return nil }
+        let at = [updatedAt, turnBegan].compactMap { $0 }.max()
+        return RushTurnError(text: error, at: at)
     }
 
     /// The usage limit that holds at `now`: none once it lifted or while
@@ -89,6 +108,19 @@ public struct RushSessionInfo: Decodable, Sendable, Equatable {
 
     /// Claude is running a turn or waiting on a permission answer.
     public var isBusy: Bool { alive && (state == "working" || state == "blocked" || state == "starting") }
+}
+
+/// The error a rush host's last turn ended on (see `RushSessionInfo.error`).
+public struct RushTurnError: Sendable, Equatable {
+    public var text: String
+    /// When rush last changed the host, no earlier than the failure; nil
+    /// from a rush that does not say.
+    public var at: Date?
+
+    public init(text: String, at: Date?) {
+        self.text = text
+        self.at = at
+    }
 }
 
 /// `limit` as rush writes it: `{"resetsAt":"2026-11-07T07:00:00Z","window":"seven_day",...}`.

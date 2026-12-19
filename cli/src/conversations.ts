@@ -29,7 +29,7 @@ export type ConversationEvent =
       quoteReply?: string;
       title?: string;
     }
-  | { type: "message"; conv: string; id: string; role: ConversationRole; text: string; at: string }
+  | { type: "message"; conv: string; id: string; role: ConversationRole; text: string; at: string; notice?: boolean }
   | { type: "title"; conv: string; title: string; at: string; by: ConversationRole }
   | { type: "read"; conv: string; at: string }
   | { type: "unread"; conv: string; at: string }
@@ -41,6 +41,8 @@ export interface ConversationMessage {
   role: ConversationRole;
   text: string;
   at: string;
+  /** Kanban wrote it, not the agent: the agent's turn ended on an error before it answered. */
+  notice?: boolean;
 }
 
 export interface Conversation {
@@ -147,7 +149,7 @@ export function foldConversations(logText: string): Conversation[] {
         const target = ensure(conv, at);
         const existing = target.messages.find((message) => message.id === id);
         if (existing) existing.text = text;
-        else target.messages.push({ id, role: raw.role, text, at });
+        else target.messages.push(raw.notice === true ? { id, role: raw.role, text, at, notice: true } : { id, role: raw.role, text, at });
         break;
       }
       case "title": {
@@ -212,7 +214,7 @@ export function summarizeConversation(conversation: Conversation): ConversationS
     unread,
     waiting: last?.role === "agent",
     archived: conversation.archived,
-    replied: conversation.messages.some((message) => message.role === "agent"),
+    replied: conversation.messages.some((message) => message.role === "agent" && !message.notice),
   };
   if (conversation.title) summary.title = conversation.title;
   if (last) {
@@ -544,7 +546,7 @@ export function formatConversationDetail(detail: ConversationDetail): string {
   if (messages.length === 0) lines.push("", "No messages yet.");
   for (const message of messages) {
     const [first, ...rest] = message.text.split("\n");
-    lines.push("", `[${formatTime(message.at)}] ${message.role}: ${first}`);
+    lines.push("", `[${formatTime(message.at)}] ${message.notice ? "kanban" : message.role}: ${first}`);
     for (const line of rest) lines.push(line ? `  ${line}` : "");
   }
   return lines.join("\n");

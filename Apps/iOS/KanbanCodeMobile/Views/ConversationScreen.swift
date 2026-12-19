@@ -317,6 +317,33 @@ struct ConversationMessageView: View {
     var loadImage: ((Int) async throws -> Data)?
 
     var body: some View {
+        if message.isNotice {
+            notice
+        } else {
+            bubble
+        }
+    }
+
+    /// Kanban's notice that the agent could not answer: a line of its own
+    /// with a warning sign, not a bubble, so it never reads as the agent's.
+    private var notice: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(message.text)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.1)))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("conversationNotice")
+    }
+
+    private var bubble: some View {
         VStack(alignment: message.role == .human ? .trailing : .leading, spacing: 6) {
             if message.role == .human, !pendingImages.isEmpty || !(message.images ?? []).isEmpty {
                 images

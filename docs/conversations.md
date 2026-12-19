@@ -36,6 +36,7 @@ When LangWatch is set up on the machine (`~/.langwatch` exists), Kanban writes a
 - The human's messages, from when they were queued.
 - The agent's replies, written with `kanban reply`.
 - A working indicator while the card is in a turn and the last message is the human's.
+- A notice when the agent could not answer: the human's message is the last one and the card's rush session ended its turn on an error after it (signed out, payment past due, API or rate limit error), stopped on its usage limit (with when it resets), or ended before it replied. The master that owns the card checks on every pass of the conversation watcher, from what it already scanned from rush, and writes the notice once per human message. It shows as a line with a warning sign, not as the agent's bubble.
 
 Tool calls and the agent's plain text stay in Main.
 
@@ -68,6 +69,7 @@ The master that owns the card keeps an append-only log, `~/.kanban-code/conversa
 {"type":"created","conv":"swift-otter","at":"2026-10-26T10:00:00.000Z","by":"human","quote":"..."}
 {"type":"message","conv":"swift-otter","id":"<id>","role":"human","text":"...","at":"..."}
 {"type":"message","conv":"swift-otter","id":"<id>","role":"agent","text":"...","at":"..."}
+{"type":"message","conv":"swift-otter","id":"notice-<id>","role":"agent","notice":true,"text":"Claude Code could not answer: ...","at":"..."}
 {"type":"title","conv":"swift-otter","title":"Vault hardening","at":"...","by":"agent"}
 {"type":"read","conv":"swift-otter","at":"..."}
 {"type":"retracted","conv":"swift-otter","id":"<id>","at":"..."}
@@ -75,6 +77,7 @@ The master that owns the card keeps an append-only log, `~/.kanban-code/conversa
 ```
 
 - A `message` with an id that is already in the log replaces that message's text (an edited queued prompt). `retracted` removes a message (a queued prompt removed before it went out).
+- A notice is a `message` of role `agent` with `notice: true` and the id `notice-<id of the human message>`. It makes the conversation waiting and unread but does not count as the agent's reply. A build that does not know notices shows it as the agent's message.
 - `quote` on `created` is the message a pop-off started from. `quoteRole` is `human` when it is the user's own message, and `quoteReply` then holds the agent's reply to it, if any.
 - The app and the CLI append with `O_APPEND`, one write per line, so they never lock each other out. Readers skip a line that does not parse.
 - Another master copies the log of each card it shows under `~/.kanban-code/peers/<machine>/conversations/<cardId>.jsonl`, by offset, like the transcript mirror. A master that adopts a card continues the copy it has.

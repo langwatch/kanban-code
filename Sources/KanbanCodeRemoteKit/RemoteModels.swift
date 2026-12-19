@@ -434,7 +434,7 @@ public struct RemoteUsageLimit: Codable, Sendable, Equatable {
     }
 
     /// "14:30" today, "Sat 08:00" within the week, "12 Nov 08:00" after.
-    static func resetText(_ date: Date, now: Date, timeZone: TimeZone, locale: Locale) -> String {
+    public static func resetText(_ date: Date, now: Date, timeZone: TimeZone, locale: Locale) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let formatter = DateFormatter()

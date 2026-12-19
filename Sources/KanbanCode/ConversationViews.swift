@@ -661,6 +661,8 @@ private struct ConversationMessageRow: View {
                 }
                 .frame(maxWidth: userBubbleMaxWidth, alignment: .trailing)
             }
+        } else if message.isNotice {
+            ConversationNoticeRow(message: message)
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 ChatText(
@@ -682,6 +684,33 @@ private struct ConversationMessageRow: View {
                 }
             }
         }
+    }
+}
+
+/// Kanban's notice that the agent could not answer: a line of its own
+/// with a warning sign, not a bubble, so it never reads as the agent's.
+private struct ConversationNoticeRow: View {
+    let message: RemoteConversationMessage
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message.text)
+                    .font(.app(.callout))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                Text(message.at.formatted(date: .omitted, time: .shortened))
+                    .font(.app(.caption2))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.08)))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
