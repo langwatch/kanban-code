@@ -68,10 +68,25 @@ extension MasterEngine {
     /// A client of the peer master with this machine id, with the token
     /// this master holds for it.
     public func peerClient(machineId: String) async -> RemoteClient? {
-        guard let peerSync, let peer = await peerSync.peer(forMachine: machineId),
+        guard let peerSync else { return nil }
+        var found = await peerSync.peer(forMachine: machineId)
+        if found == nil {
+            // A peer unreachable since this master started never told its
+            // machine id: find it by the name the machine last went by, so
+            // the call fails on the network and says so.
+            let name = store.state.peerMachineName(machineId)
+            found = await Self.peer(named: name, in: peerSync.configuredPeers())
+        }
+        guard let peer = found,
               let url = URL(string: peer.url.trimmingCharacters(in: .whitespacesAndNewlines))
         else { return nil }
         return RemoteClient(baseURL: url, token: peer.token)
+    }
+
+    /// The enabled configured peer whose name is `name`, ignoring case.
+    nonisolated static func peer(named name: String?, in peers: [PeerConfig]) -> PeerConfig? {
+        guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        return peers.first { $0.enabled && $0.name.lowercased() == name.lowercased() }
     }
 
     /// The owner's client when another master owns the card.

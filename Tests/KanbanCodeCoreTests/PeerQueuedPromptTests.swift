@@ -6,6 +6,20 @@ import Testing
 
 @Suite("Queued prompts on cards another master owns")
 struct PeerQueuedPromptTests {
+    @Test("a peer that never answered since launch is found by its machine's last known name", arguments: [
+        ("rchaves-platform", "peer_box"),
+        ("RCHAVES-PLATFORM", "peer_box"),
+        ("gone", nil),
+        ("", nil),
+    ] as [(String, String?)])
+    func peerByKnownName(name: String, expected: String?) {
+        let peers = [
+            PeerConfig(id: "peer_off", name: "rchaves-platform", url: "http://a", token: "t", enabled: false),
+            PeerConfig(id: "peer_box", name: "rchaves-platform", url: "http://b", token: "t", enabled: true),
+        ]
+        #expect(MasterEngine.peer(named: name, in: peers)?.id == expected)
+    }
+
     @Test("a prompt the owner's queue no longer holds has left it, even when the place ids shifted")
     func promptLeftByText() {
         let queue = [RemoteQueuedPrompt(id: "rush-0-abc", text: "two")]
