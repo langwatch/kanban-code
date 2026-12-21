@@ -45,6 +45,12 @@ struct BoardScreen: View {
     @State private var history = NavigationHistory<BoardRoute>()
     /// The next change of the open card comes from Back or Forward.
     @State private var isWalkingHistory = false
+    /// The card or conversation open last, so the sidebar lands on it after
+    /// it closes (back to the board on an iPhone).
+    @State private var lastRoute: BoardRoute?
+    /// The next change of the open card was a tap in the sidebar, where the
+    /// row is already in sight: the list stays where it is.
+    @State private var pickedInSidebar = false
 
     /// Cards shown per column before a "Show all" row.
     private static let columnPreviewCount = ProcessInfo.processInfo.environment["KANBANCODE_COLUMN_PREVIEW"].flatMap(Int.init) ?? 15
@@ -104,6 +110,7 @@ struct BoardScreen: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { splitSize = $0 }
         .onChange(of: path.first) { old, new in
             overlaySidebarShown = false
+            if let new { lastRoute = new }
             if isWalkingHistory {
                 isWalkingHistory = false
             } else {
@@ -256,7 +263,10 @@ struct BoardScreen: View {
 
     /// What the sidebar selects: the first screen over the board.
     private var selection: Binding<BoardRoute?> {
-        Binding(get: { path.first }, set: { route in path = route.map { [$0] } ?? [] })
+        Binding(get: { path.first }, set: { route in
+            if route != nil && route != path.first { pickedInSidebar = true }
+            path = route.map { [$0] } ?? []
+        })
     }
 
     /// The screens pushed over the selected one in the detail column.
@@ -403,59 +413,86 @@ struct BoardScreen: View {
                     ContentUnavailableView.search(text: search)
                 }
             } else {
-                List(selection: selection) {
-                    attentionSection
-                    machineStatusSection
-                    if isSearching && !conversations.isEmpty { conversationSection(conversations) }
-                    ForEach(sections, id: \.id) { section in
-                        Section {
-                            let collapsed = search.isEmpty && !expandedSections.contains(section.id)
-                                && section.cards.count > Self.columnPreviewCount
-                            ForEach(collapsed ? Array(section.cards.prefix(Self.columnPreviewCount)) : section.cards) { entry in
-                                NavigationLink(value: BoardRoute.card(entry.card.id)) {
-                                    CardRow(card: entry.card, showsColumn: Self.mixedSectionIDs.contains(section.id),
-                                            machine: fleet.showsMachines ? entry.machineName : nil,
-                                            machineOffline: !entry.master.isOnline)
+                ScrollViewReader { proxy in
+                    List(selection: selection) {
+                        attentionSection
+                        machineStatusSection
+                        if isSearching && !conversations.isEmpty { conversationSection(conversations) }
+                        ForEach(sections, id: \.id) { section in
+                            Section {
+                                let collapsed = search.isEmpty && !expandedSections.contains(section.id)
+                                    && section.cards.count > Self.columnPreviewCount
+                                ForEach(collapsed ? Array(section.cards.prefix(Self.columnPreviewCount)) : section.cards) { entry in
+                                    NavigationLink(value: BoardRoute.card(entry.card.id)) {
+                                        CardRow(card: entry.card, showsColumn: Self.mixedSectionIDs.contains(section.id),
+                                                machine: fleet.showsMachines ? entry.machineName : nil,
+                                                machineOffline: !entry.master.isOnline)
+                                    }
+                                    .contextMenu { CardActionsMenu(entry: entry, controller: actions) }
+                                    .accessibilityIdentifier("card-\(entry.card.id)")
+                                    .id(SidebarReveal.cardRowId(entry.card.id))
+                                    // Its conversations, nested under it. One opens
+                                    // straight from the board, so back lands there.
+                                    ForEach(entry.card.conversations) { conversation in
+                                        Button {
+                                            ConversationReadHoldStore.opened(board: entry.master, cardId: entry.card.id, id: conversation.id)
+                                            openFromSidebar(.conversation(ConversationRoute(cardId: entry.card.id, id: conversation.id)))
+                                        } label: {
+                                            ConversationRow(conversation: conversation)
+                                        }
+                                        .tint(.primary)
+                                        .contextMenu { conversationMenu(entry: entry, conversation: conversation) }
+                                        .accessibilityIdentifier("conversation-\(entry.card.id)-\(conversation.id)")
+                                        .id(SidebarReveal.conversationRowId(cardId: entry.card.id, conversationId: conversation.id))
+                                    }
                                 }
-                                .contextMenu { CardActionsMenu(entry: entry, controller: actions) }
-                                .accessibilityIdentifier("card-\(entry.card.id)")
-                                // Its conversations, nested under it. One opens
-                                // straight from the board, so back lands there.
-                                ForEach(entry.card.conversations) { conversation in
+                                if search.isEmpty && section.cards.count > Self.columnPreviewCount {
                                     Button {
-                                        ConversationReadHoldStore.opened(board: entry.master, cardId: entry.card.id, id: conversation.id)
-                                        path = [.conversation(ConversationRoute(cardId: entry.card.id, id: conversation.id))]
+                                        withAnimation {
+                                            if collapsed { expandedSections.insert(section.id) } else { expandedSections.remove(section.id) }
+                                        }
                                     } label: {
-                                        ConversationRow(conversation: conversation)
+                                        Text(collapsed ? "Show all \(section.cards.count)" : "Show fewer")
+                                            .font(.subheadline.weight(.medium))
                                     }
-                                    .tint(.primary)
-                                    .contextMenu { conversationMenu(entry: entry, conversation: conversation) }
-                                    .accessibilityIdentifier("conversation-\(entry.card.id)-\(conversation.id)")
+                                    .accessibilityIdentifier("showAll-\(section.id)")
                                 }
-                            }
-                            if search.isEmpty && section.cards.count > Self.columnPreviewCount {
-                                Button {
-                                    withAnimation {
-                                        if collapsed { expandedSections.insert(section.id) } else { expandedSections.remove(section.id) }
-                                    }
-                                } label: {
-                                    Text(collapsed ? "Show all \(section.cards.count)" : "Show fewer")
-                                        .font(.subheadline.weight(.medium))
+                            } header: {
+                                HStack {
+                                    Text(section.title)
+                                    Spacer()
+                                    Text("\(section.cards.count)")
+                                        .monospacedDigit()
                                 }
-                                .accessibilityIdentifier("showAll-\(section.id)")
-                            }
-                        } header: {
-                            HStack {
-                                Text(section.title)
-                                Spacer()
-                                Text("\(section.cards.count)")
-                                    .monospacedDigit()
                             }
                         }
+                        if isSearching { olderSection(olderCards) }
                     }
-                    if isSearching { olderSection(olderCards) }
+                    .listStyle(.insetGrouped)
+                    // Land on the open card or conversation whenever the sidebar
+                    // comes into sight or the open one changes.
+                    .onAppear { reveal(proxy, animated: false) }
+                    .onChange(of: path.first) { _, _ in
+                        if pickedInSidebar {
+                            pickedInSidebar = false
+                        } else {
+                            reveal(proxy, animated: true)
+                        }
+                    }
+                    .onChange(of: isCovered) { _, isCovered in
+                        if !isCovered { reveal(proxy, animated: false) }
+                    }
+                    .onChange(of: overlaySidebarShown) { _, shown in
+                        if shown { reveal(proxy, animated: false) }
+                    }
+                    .onChange(of: sidebarHidden) { _, hidden in
+                        if !hidden { reveal(proxy, animated: false) }
+                    }
+                    // Leaving a search lands on the card opened from it.
+                    .onChange(of: search.isEmpty) { _, isEmpty in
+                        if isEmpty { reveal(proxy, animated: false) }
+                    }
                 }
-                .listStyle(.insetGrouped)
             }
         } else if let error = fleet.masters.compactMap(\.loadError).first {
             ContentUnavailableView {
@@ -469,6 +506,46 @@ struct BoardScreen: View {
             }
         } else {
             ProgressView("Loading board")
+        }
+    }
+
+    /// Opens a row's screen from a tap in the sidebar, where the row is in sight.
+    private func openFromSidebar(_ route: BoardRoute) {
+        if route != path.first { pickedInSidebar = true }
+        path = [route]
+    }
+
+    /// Scrolls the sidebar to the open card or conversation (the one just
+    /// closed, back on the board of an iPhone), showing all of its section
+    /// first when it sits past the "Show all" limit. Never while an open
+    /// card covers the list: changing a covered list crashes UIKit.
+    private func reveal(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard !isCovered, let route = path.first ?? lastRoute else { return }
+        let sections = sections(of: fleet.cards).map { section in
+            SidebarReveal.Section(id: section.id, cards: section.cards.map {
+                SidebarReveal.Card(id: $0.card.id, conversationIds: $0.card.conversations.map(\.id))
+            })
+        }
+        guard let plan = SidebarReveal.plan(
+            for: route, sections: sections, expanded: expandedSections,
+            previewCount: Self.columnPreviewCount, collapses: search.isEmpty,
+            foundConversations: conversationHits.map { ($0.entry.cardId, $0.entry.conversation.id) },
+            olderCardIds: olderRows.map(\.card.id)
+        ) else { return }
+        if let section = plan.expand { expandedSections.insert(section) }
+        Task { @MainActor in
+            // After the list lays out the rows just shown and a sidebar that
+            // is sliding in, then once more for row heights it only
+            // estimated the first time.
+            try? await Task.sleep(for: .milliseconds(60))
+            if animated {
+                withAnimation { proxy.scrollTo(plan.rowId, anchor: .center) }
+            } else {
+                proxy.scrollTo(plan.rowId, anchor: .center)
+            }
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !isCovered, (path.first ?? lastRoute) == route else { return }
+            proxy.scrollTo(plan.rowId, anchor: .center)
         }
     }
 
@@ -515,12 +592,13 @@ struct BoardScreen: View {
                     if let owner = fleet.entry(cardId: hit.entry.cardId)?.master {
                         ConversationReadHoldStore.opened(board: owner, cardId: hit.entry.cardId, id: hit.entry.conversation.id)
                     }
-                    path = [.conversation(ConversationRoute(cardId: hit.entry.cardId, id: hit.entry.conversation.id))]
+                    openFromSidebar(.conversation(ConversationRoute(cardId: hit.entry.cardId, id: hit.entry.conversation.id)))
                 } label: {
                     ConversationSearchRow(hit: hit)
                 }
                 .tint(.primary)
                 .accessibilityIdentifier("found-conversation-\(hit.entry.cardId)-\(hit.entry.conversation.id)")
+                .id(SidebarReveal.foundConversationRowId(cardId: hit.entry.cardId, conversationId: hit.entry.conversation.id))
             }
         } header: {
             HStack {
@@ -543,6 +621,7 @@ struct BoardScreen: View {
                 }
                 .contextMenu { CardActionsMenu(entry: entry, controller: actions) }
                 .accessibilityIdentifier("older-\(entry.card.id)")
+                .id(SidebarReveal.olderRowId(entry.card.id))
             }
             switch older.phase {
             case .loading:

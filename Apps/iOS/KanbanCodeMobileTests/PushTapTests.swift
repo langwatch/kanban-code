@@ -12,8 +12,9 @@ final class PushTapTests: XCTestCase {
     }
 
     @MainActor func testATapBeforeTheBoardIsUpWaitsUntilTakenOnce() {
-        let tap = PushTap.shared
-        _ = tap.take()
+        // Its own instance: the host app's board takes from the shared one
+        // as soon as the open notification arrives.
+        let tap = PushTap()
         tap.open(PushPayload(["kanbancode": ["attention": "vault_2"]]))
         XCTAssertEqual(tap.take(), .attention("vault_2"))
         XCTAssertNil(tap.take())
