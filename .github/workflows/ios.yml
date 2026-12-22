@@ -63,36 +63,25 @@ jobs:
           [ -n "$TOKEN" ] || { cat $D/demo.log; exit 1; }
           echo "KC_LINK=kanbancode://pair?url=http://127.0.0.1:7790&token=$TOKEN" >> $GITHUB_ENV
 
+      # Creates and boots an iPhone Duo on the newest iOS runtime that runs it,
+      # puts hinge on PATH and exports the simulator as HINGE_DEVICE.
       - name: iPhone Duo simulator
-        run: |
-          TYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys;t=[d['identifier'] for d in json.load(sys.stdin)['devicetypes'] if 'duo' in d['name'].lower()];print(t[-1] if t else '')")
-          [ -n "$TYPE" ] || { echo "::error::no iPhone Duo simulator type"; exit 1; }
-          # The newest iOS runtime that runs the Duo: an image can carry older
-          # runtimes after it, and creating the Duo on one fails (403).
-          RUNTIME=$(xcrun simctl list runtimes -j | TYPE="$TYPE" python3 -c "import json,os,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable'] and any(d['identifier']==os.environ['TYPE'] for d in x.get('supportedDeviceTypes',[]))];r.sort(key=lambda x:[int(p) for p in x['version'].split('.')]);print(r[-1]['identifier'] if r else '')")
-          [ -n "$RUNTIME" ] || { echo "::error::no iOS runtime runs $TYPE"; exit 1; }
-          echo "runtime $RUNTIME"
-          UDID=$(xcrun simctl create "iPhone Duo CI" "$TYPE" "$RUNTIME")
-          echo "DUO_UDID=$UDID" >> $GITHUB_ENV
-          xcrun simctl boot $UDID
+        uses: artemnovichkov/hinge@ca8e26191a085807999f11224f4a858e8791bcac # v0.4.1
 
       - name: Fold on request
-        # simctl and XCTest cannot fold the Duo; hinge (pinned) posts the
-        # HID event of Xcode's Device Hub hinge slider and waits until the
-        # simulator reports the angle. DuoLayoutTests writes `fold` or
+        # simctl and XCTest cannot fold the Duo; hinge posts the HID event of
+        # Xcode's Device Hub hinge slider and, with --wait, returns once the
+        # app is on the other display. DuoLayoutTests writes `fold` or
         # `unfold` into KC_FOLD_DIR and waits for `folded` or `unfolded`. A
         # request stays until hinge has done it, so a failed try is repeated.
         run: |
-          git clone -q https://github.com/artemnovichkov/hinge.git $RUNNER_TEMP/hinge
-          git -C $RUNNER_TEMP/hinge checkout -q 06cb720276281da7f1aadd3874acb0d0ae5eb2b5
-          H="$RUNNER_TEMP/hinge/skills/hinge/scripts/hinge -d $DUO_UDID"
-          $H posture || true
+          hinge posture || true
           F=$RUNNER_TEMP/fold; mkdir -p $F
           echo "TEST_RUNNER_KC_FOLD_DIR=$F" >> $GITHUB_ENV
           nohup bash -c "while true; do
-            if [ -f $F/fold ]; then $H close && sleep 3 && $H posture && rm $F/fold && touch $F/folded; fi
-            if [ -f $F/unfold ]; then $H open && sleep 3 && $H posture && rm $F/unfold && touch $F/unfolded; fi
-            if [ -f $F/half ]; then $H half && sleep 3 && $H posture && rm $F/half && touch $F/halved; fi
+            if [ -f $F/fold ]; then hinge close --wait && sleep 1 && hinge posture && rm $F/fold && touch $F/folded; fi
+            if [ -f $F/unfold ]; then hinge open --wait && sleep 1 && hinge posture && rm $F/unfold && touch $F/unfolded; fi
+            if [ -f $F/half ]; then hinge half --wait && sleep 1 && hinge posture && rm $F/half && touch $F/halved; fi
             sleep 1; done" > $RUNNER_TEMP/fold.log 2>&1 &
 
       - name: Duo UI test
@@ -101,7 +90,7 @@ jobs:
           mkdir -p $RUNNER_TEMP/shots
           TEST_RUNNER_KC_PAIR_LINK="$KC_LINK" TEST_RUNNER_KC_SHOT_DIR=$RUNNER_TEMP/shots \
           xcodebuild test -project Apps/iOS/KanbanCodeMobile.xcodeproj -scheme KanbanCodeMobile \
-            -destination "platform=iOS Simulator,id=$DUO_UDID" -derivedDataPath .build/ios \
+            -destination "platform=iOS Simulator,id=$HINGE_DEVICE" -derivedDataPath .build/ios \
             -only-testing:KanbanCodeMobileUITests/DuoLayoutTests -resultBundlePath $RUNNER_TEMP/duo.xcresult
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
