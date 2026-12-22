@@ -199,6 +199,10 @@ struct AttentionDetailSheet: View {
                     .foregroundStyle(.secondary)
             }
 
+            if let signIn = request.ssoSignIn {
+                SsoSignInBox(signIn: signIn)
+            }
+
             if let failure {
                 Label("Not sent: \(failure)", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)
@@ -377,5 +381,47 @@ private struct DenialNoteView: View {
     /// Closes the sheet; a refusal still held is released without a note.
     private func finish() {
         onClose()
+    }
+}
+
+/// An approval held on the AWS sign-in the Mac started: the code and the
+/// page that finishes it, on this Mac or any other device.
+struct SsoSignInBox: View {
+    let signIn: AwsSsoSignIn
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let waiting = signIn.isWaiting(now: context.date)
+            VStack(alignment: .leading, spacing: 8) {
+                Label(signIn.status(now: context.date), systemImage: waiting ? "person.badge.key" : "exclamationmark.triangle")
+                    .foregroundStyle(waiting ? Color.primary : Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                if waiting {
+                    HStack(spacing: 12) {
+                        if let code = signIn.userCode {
+                            Text(code)
+                                .font(.system(.title3, design: .monospaced).weight(.semibold))
+                                .textSelection(.enabled)
+                        }
+                        Button("Sign in to AWS") {
+                            if let url = URL(string: signIn.openURL) { NSWorkspace.shared.open(url) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Spacer()
+                        Text("Code works for \(Self.left(until: signIn.expiresAt, now: context.date))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    static func left(until: Date, now: Date) -> String {
+        let seconds = max(0, Int(until.timeIntervalSince(now)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 }

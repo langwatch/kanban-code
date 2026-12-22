@@ -10,6 +10,9 @@ public enum AttentionAnswerCopy {
     public static let needsDeviceKey = "Approving this unlocks a secret with the device's own key: answer it in Kanban Code on the Mac or the phone."
     public static let ssoNeedsMac = "These AWS credentials come from the Mac's AWS SSO sign-in, and the machine that asked cannot reach it: approve this in Kanban Code on the Mac."
     public static let abandoned = "This request closed: the command that asked stopped waiting."
+    /// The approval is held until the owner signs in to AWS with the code
+    /// the request now shows; a device that knows it shows no error.
+    public static let awaitingSsoSignIn = "Approved, waiting on the AWS sign-in: open Sign in to AWS on this request and the approval goes through once you finish."
 
     /// "This was already answered on the phone: Approve once."
     public static func alreadyAnswered(by: String?, resolution: String?) -> String {
@@ -178,6 +181,9 @@ public struct AttentionAnswerState: Sendable, Equatable {
             case .notFound:
                 settled.insert(id)
                 note = AttentionAnswerCopy.gone
+                return
+            case .conflict(let message) where message == AttentionAnswerCopy.awaitingSsoSignIn:
+                // Held by the master until the AWS sign-in the request shows.
                 return
             default:
                 break

@@ -73,6 +73,16 @@ public final class MasterEngine {
     /// credentials of an approval the answering device left out, as the
     /// phone does. Nil where there is no sign-in (a server master).
     public var ssoCredentials: AwsSso.Source?
+    /// Starts (or joins) a device-code sign-in to AWS on this machine when
+    /// its SSO session expired: the owner finishes it from any device, and
+    /// the approvals held on it go through. Nil where there is no sign-in.
+    public var ssoDeviceLogin: AwsSsoDeviceLogin.Start?
+    /// Approvals held on an AWS sign-in, by request id: each waits for the
+    /// sign-in to end and then sends its answer again.
+    var ssoSignInWaits: [String: Task<Void, Never>] = [:]
+    /// How often a master without the sign-in asks the Mac again while
+    /// the Mac waits on one.
+    public var ssoPeerPollInterval: Duration = .seconds(4)
     /// Assumes a role with the SSO credentials, for a profile that names one.
     public var ssoMint: VaultUnsealer.Mint = VaultUnsealer.liveMint
 

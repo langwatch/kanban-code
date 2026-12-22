@@ -32,6 +32,9 @@ struct DemoOptions {
     var foreign: RemoteMachine?
     /// Exits once this file exists (and removes it): UI tests take a master offline this way.
     var exitWhen: String?
+    /// A JSON file with `{"requests": [...]}`: the attention requests the
+    /// demo lists, read on every request (edit it to change them).
+    var attentionFile: String?
 
     static func machine(_ spec: String) -> RemoteMachine {
         let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
@@ -61,6 +64,7 @@ struct DemoOptions {
             case "--cards": o.cards = value()
             case "--foreign": o.foreign = machine(value())
             case "--exit-when": o.exitWhen = value()
+            case "--attention": o.attentionFile = value()
             case "-h", "--help": usage(nil)
             default: usage("unknown argument \(args[i])")
             }
@@ -75,7 +79,7 @@ struct DemoOptions {
         usage: kanban-code-remote-demo [--port 7790] [--devices <path>] [--pair <name> [--scope full|agent]]
                                        [--rush <rush session id>] [--tmux-socket <name>] [--loopback-only]
                                        [--machine <id:name>] [--cards default|box] [--foreign <id:name>]
-                                       [--exit-when <file>]
+                                       [--exit-when <file>] [--attention <file.json>]
 
           --pair      adds a device and prints its token and kanbancode://pair link
           --devices   devices file (default .claude/tmp/remote-demo/devices.json)
@@ -86,6 +90,7 @@ struct DemoOptions {
           --cards     box: a second master's cards (ids box_*), for running two demos side by side
           --foreign   also list a synced copy of card_wait owned by that machine, as a peer's board does
           --exit-when exit as soon as this file exists, and remove it (a test takes the master offline)
+          --attention lists the attention requests of this file ({"requests": [...]}), read on every request
         """)
         exit(error == nil ? 0 : 2)
     }
@@ -479,6 +484,16 @@ final class DemoHost: RemoteControlHost {
                 c.card.lastActivity = Date()
             }
         }
+    }
+
+    /// Set from `--attention`.
+    nonisolated(unsafe) var attentionFile: String?
+
+    func attention() async -> [AttentionRequest] {
+        guard let attentionFile, let data = FileManager.default.contents(atPath: attentionFile),
+              let list = try? JSONDecoder.remote.decode(AttentionListResponse.self, from: data)
+        else { return [] }
+        return list.requests
     }
 
     func board() async -> RemoteBoard {
@@ -887,6 +902,7 @@ let options = DemoOptions.parse(Array(CommandLine.arguments.dropFirst()))
 let devices = RemoteDeviceStore(path: options.devicesPath)
 let host = DemoHost(rushId: options.rushId, tmuxSocket: options.tmuxSocket, machine: options.machine,
                     cards: options.cards, foreign: options.foreign)
+host.attentionFile = options.attentionFile
 let loopbackOnly = options.loopbackOnly
 let bindAddresses: @Sendable () -> [String] = {
     loopbackOnly ? [RemoteNetworkAddresses.loopback] : RemoteNetworkAddresses.bindable()

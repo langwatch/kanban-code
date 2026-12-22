@@ -85,7 +85,9 @@ enum MacVaultDevice {
     }
 
     /// The same credentials without the browser login: for an approval
-    /// answered on the phone, nobody is at the Mac to finish a login.
+    /// answered on the phone, nobody is at the Mac to finish a login. An
+    /// expired session gets the device-code sign-in instead
+    /// (`MacSsoDeviceLogin`), which the phone can finish.
     static let exportedSsoCredentials: AwsSso.Source = { profile in
         guard let aws = ShellCommand.findExecutable("aws") else { throw AwsSso.SsoError.noCli }
         let environment = ShellCommand.loginEnvironment.filter { !AwsSso.ignoredEnvironment.contains($0.key) }

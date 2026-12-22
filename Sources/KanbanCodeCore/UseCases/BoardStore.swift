@@ -966,6 +966,9 @@ public enum Action: Sendable {
     case attentionNoted(id: String, note: String?)
     /// The owner is writing the note: the refusal waits until `until`.
     case attentionNoteAwaited(id: String, until: Date)
+    /// An open vault approval waits on an AWS sign-in (or no longer does,
+    /// with nil); every device shows it.
+    case attentionSsoSignIn(id: String, signIn: AwsSsoSignIn?)
     /// Resolved requests older than `before` are dropped.
     case attentionPruned(before: Date)
     case deleteChannel(name: String)
@@ -1818,6 +1821,12 @@ public enum Reducer {
             request.noteUntil = until
             state.attentionRequests[id] = request
             return []
+
+        case .attentionSsoSignIn(let id, let signIn):
+            guard var request = state.attentionRequests[id], request.isOpen, request.ssoSignIn != signIn else { return [] }
+            request.ssoSignIn = signIn
+            state.attentionRequests[id] = request
+            return [.updateAttention(request)]
 
         case .attentionPruned(let before):
             state.attentionRequests = state.attentionRequests.filter { _, request in

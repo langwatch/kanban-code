@@ -114,6 +114,10 @@ struct AttentionListView: View {
             }
             .padding(.vertical, 4)
 
+            if let signIn = request.ssoSignIn {
+                SsoSignInRows(signIn: signIn, requestId: request.id)
+            }
+
             if request.vault != nil {
                 NavigationLink(value: request.id) {
                     Label("Details", systemImage: "info.circle")
@@ -257,6 +261,11 @@ struct AttentionDetailView: View {
                     }
                 }
             }
+            if let signIn = request.ssoSignIn {
+                Section {
+                    SsoSignInRows(signIn: signIn, requestId: request.id)
+                }
+            }
             Section {
                 if let error {
                     Label("Not sent: \(error)", systemImage: "exclamationmark.triangle")
@@ -295,6 +304,62 @@ struct AttentionDetailView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(item.cardName ?? "Vault request")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// An approval the Mac holds until the owner signs in to AWS: the Mac's
+/// SSO session expired, so it started a device-code sign-in. The button
+/// opens the sign-in page with the code filled in, here on the phone; the
+/// code shows so it can be checked against the page. The approval goes
+/// through on its own once the sign-in finishes.
+struct SsoSignInRows: View {
+    let signIn: AwsSsoSignIn
+    let requestId: String
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let waiting = signIn.isWaiting(now: context.date)
+            VStack(alignment: .leading, spacing: 10) {
+                Label(signIn.status(now: context.date), systemImage: waiting ? "person.badge.key" : "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(waiting ? Color.primary : Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("attention-\(requestId)-sso-status")
+                if waiting {
+                    if let code = signIn.userCode {
+                        HStack {
+                            Text("Code")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(code)
+                                .font(.system(.title2, design: .monospaced).weight(.semibold))
+                                .textSelection(.enabled)
+                                .accessibilityIdentifier("attention-\(requestId)-sso-code")
+                            Spacer()
+                            Text("works for \(Self.left(until: signIn.expiresAt, now: context.date))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                    Button {
+                        if let url = URL(string: signIn.openURL) { openURL(url) }
+                    } label: {
+                        Label("Sign in to AWS", systemImage: "safari")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("attention-\(requestId)-sso-signin")
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    static func left(until: Date, now: Date) -> String {
+        let seconds = max(0, Int(until.timeIntervalSince(now)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 }
 

@@ -9,6 +9,13 @@ struct RushNeedSighting: Equatable {
     var since: Date
 }
 
+/// An approval cannot be sent yet: the AWS SSO session expired and a
+/// device-code sign-in is running; `finished` waits for its end.
+struct SsoSignInPending: Error {
+    let signIn: AwsSsoSignIn
+    let finished: @Sendable () async -> AwsSsoDeviceLogin.Outcome
+}
+
 struct AttentionScanMark: Equatable {
     var size: UInt64
     var modified: Date
@@ -245,8 +252,18 @@ extension MasterEngine {
             throw RemoteHostError.conflict(AttentionAnswerCopy.needsDeviceKey)
         }
         let ownedElsewhere = request.machineId.map { !store.state.localMachineId.isEmpty && $0 != store.state.localMachineId } ?? false
-        let unsealed = AttentionCopy.isDenial(resolution)
-            ? unsealed : try await withSsoCredentials(request, unsealed: unsealed, owned: !ownedElsewhere)
+        let answered = unsealed
+        let unsealed: VaultUnsealed?
+        if AttentionCopy.isDenial(resolution) {
+            unsealed = answered
+        } else {
+            do {
+                unsealed = try await withSsoCredentials(request, unsealed: answered, owned: !ownedElsewhere)
+            } catch let pending as SsoSignInPending {
+                holdForSsoSignIn(id: id, pending, resolution: resolution, by: device, unsealed: answered)
+                throw RemoteHostError.conflict(AttentionAnswerCopy.awaitingSsoSignIn)
+            }
+        }
         let takesNote = request.kind == .vaultApproval && AttentionCopy.isDenial(resolution)
         let note = takesNote ? DenialNote.clean(note) : nil
         let noteFollows = takesNote && note == nil && noteFollows
@@ -310,6 +327,19 @@ extension MasterEngine {
         guard let ssoCredentials else { throw RemoteHostError.conflict(AttentionAnswerCopy.ssoNeedsMac) }
         do {
             return try await VaultUnsealer.ssoCredentials(mints, mint: ssoMint, sso: ssoCredentials)
+        } catch AwsSso.SsoError.expired(let profile, let session) where ssoDeviceLogin != nil {
+            // Nobody may be at the Mac: a device-code sign-in can be
+            // finished from the phone, and the answer waits for it.
+            let login: AwsSsoDeviceLogin
+            do {
+                login = try await ssoDeviceLogin!(profile, session)
+            } catch {
+                let text = AwsSso.SsoError.expired(profile: profile, session: session).description
+                KanbanCodeLog.warn("vault", "Starting the AWS device sign-in for \(request.id) failed: \(error)")
+                throw RemoteHostError.conflict(text)
+            }
+            KanbanCodeLog.info("vault", "AWS SSO session \(login.prompt.session) expired: \(request.id) waits on the device sign-in, code \(login.prompt.userCode ?? "none")")
+            throw SsoSignInPending(signIn: login.prompt, finished: login.finished)
         } catch {
             let text = String(describing: error)
             KanbanCodeLog.warn("vault", "Minting AWS SSO credentials for \(request.id) failed: \(text)")
@@ -326,7 +356,15 @@ extension MasterEngine {
         for machineId in peers.sorted() {
             guard let client = await peerClient(machineId: machineId) else { continue }
             do {
-                return try await client.mintAttentionSso(id: request.id)
+                let response = try await client.mintAttentionSso(id: request.id)
+                if response.credentials.isEmpty, let signIn = response.signIn, signIn.isWaiting() {
+                    throw SsoSignInPending(signIn: signIn, finished: { [weak self] in
+                        await self?.awaitPeerSsoSignIn(machineId: machineId, id: request.id, signIn: signIn) ?? .expired
+                    })
+                }
+                return response.credentials
+            } catch let pending as SsoSignInPending {
+                throw pending
             } catch RemoteClientError.conflict(let message) where message != AttentionAnswerCopy.ssoNeedsMac {
                 refusal = message
             } catch {
@@ -340,13 +378,93 @@ extension MasterEngine {
     /// this machine's sign-in, for the master that owns it when that one
     /// has none. Minted from this master's own copy of the request, so
     /// the caller only names it.
-    public func mintAttentionSso(id: String) async throws -> [String: AwsProcessCredentials] {
+    /// While the sign-in expired, the answer carries the device-code
+    /// sign-in this machine started instead, for the caller to show.
+    public func mintAttentionSso(id: String) async throws -> AttentionSsoResponse {
         guard let request = store.state.attentionRequests[id], request.isOpen, request.kind == .vaultApproval else {
             throw RemoteHostError.notFound(AttentionAnswerCopy.gone)
         }
         let mints = request.unseal?.awsSso ?? []
-        guard !mints.isEmpty else { return [:] }
-        return try await mintSso(request, mints)
+        guard !mints.isEmpty else { return AttentionSsoResponse(credentials: [:]) }
+        do {
+            return AttentionSsoResponse(credentials: try await mintSso(request, mints))
+        } catch let pending as SsoSignInPending {
+            return AttentionSsoResponse(credentials: [:], signIn: pending.signIn)
+        }
+    }
+
+    // MARK: Waiting on an AWS sign-in
+
+    /// Holds an approval on the AWS sign-in `pending` shows: every device
+    /// shows the sign-in on the request, and once it ends the answer is
+    /// sent again (a new answer replaces a held one).
+    func holdForSsoSignIn(id: String, _ pending: SsoSignInPending, resolution: String, by device: String,
+                          unsealed: VaultUnsealed?) {
+        store.dispatch(.attentionSsoSignIn(id: id, signIn: pending.signIn))
+        ssoSignInWaits[id]?.cancel()
+        let finished = pending.finished
+        let signIn = pending.signIn
+        ssoSignInWaits[id] = Task { [weak self] in
+            let outcome = await finished()
+            guard !Task.isCancelled else { return }
+            await self?.ssoSignInEnded(id: id, signIn: signIn, outcome: outcome, resolution: resolution,
+                                       by: device, unsealed: unsealed)
+        }
+    }
+
+    func ssoSignInEnded(id: String, signIn: AwsSsoSignIn, outcome: AwsSsoDeviceLogin.Outcome, resolution: String,
+                        by device: String, unsealed: VaultUnsealed?) async {
+        ssoSignInWaits[id] = nil
+        // Refused or settled elsewhere while the sign-in ran.
+        guard let request = store.state.attentionRequests[id], request.isOpen else { return }
+        let shown = request.ssoSignIn ?? signIn
+        guard outcome == .signedIn else {
+            KanbanCodeLog.info("vault", "The AWS sign-in \(id) waited on ended: \(outcome)")
+            store.dispatch(.attentionSsoSignIn(id: id, signIn: shown.ended(outcome)))
+            return
+        }
+        KanbanCodeLog.info("vault", "AWS sign-in done, sending the held answer of \(id)")
+        store.dispatch(.attentionSsoSignIn(id: id, signIn: nil))
+        do {
+            try await resolveAttention(id: id, resolution: resolution, by: device, unsealed: unsealed)
+        } catch let error as RemoteHostError where error.message == AttentionAnswerCopy.awaitingSsoSignIn {
+            // Held again on a new sign-in.
+        } catch {
+            let text = (error as? RemoteHostError)?.message ?? String(describing: error)
+            KanbanCodeLog.warn("vault", "The held answer of \(id) failed after the AWS sign-in: \(text)")
+            store.dispatch(.attentionSsoSignIn(id: id, signIn: shown.ended(.failed(text))))
+        }
+    }
+
+    /// Asks the Mac that runs the sign-in again until it mints, while the
+    /// code works. A new code the Mac started (the old one stopped early)
+    /// replaces the one shown.
+    func awaitPeerSsoSignIn(machineId: String, id: String, signIn: AwsSsoSignIn) async -> AwsSsoDeviceLogin.Outcome {
+        var current = signIn
+        while Date() < current.expiresAt.addingTimeInterval(-5) {
+            try? await Task.sleep(for: ssoPeerPollInterval)
+            guard store.state.attentionRequests[id]?.isOpen == true else { return .failed(AttentionAnswerCopy.gone) }
+            guard let client = await peerClient(machineId: machineId) else { continue }
+            do {
+                let response = try await client.mintAttentionSso(id: id)
+                if !response.credentials.isEmpty { return .signedIn }
+                guard let next = response.signIn else { return .failed(AttentionAnswerCopy.ssoNeedsMac) }
+                switch next.state {
+                case .waiting:
+                    if next.userCode != current.userCode || next.verificationUri != current.verificationUri {
+                        current = next
+                        store.dispatch(.attentionSsoSignIn(id: id, signIn: next))
+                    }
+                case .expired: return .expired
+                case .failed: return .failed(next.failure ?? "the AWS sign-in stopped")
+                }
+            } catch RemoteClientError.conflict(let message) {
+                return .failed(message)
+            } catch {
+                KanbanCodeLog.info("vault", "Asking \(machineId) about the AWS sign-in of \(id) failed: \(error)")
+            }
+        }
+        return .expired
     }
 
     /// The note of a refusal answered with `noteFollows`: the vault sends

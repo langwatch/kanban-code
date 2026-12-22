@@ -214,6 +214,7 @@ final class AppComposition {
         engine.cardHasToken = { [vault] cardId in await vault.cardTokens.hasToken(cardId: cardId) }
         engine.vaultUnsealed = { [vault] id, unsealed in await vault.broker.deliver(id: id, unsealed: unsealed) }
         engine.ssoCredentials = MacVaultDevice.exportedSsoCredentials
+        engine.ssoDeviceLogin = MacSsoDeviceLogin.start
         Task { await vault.start() }
 
         // Decisions agents wait on: Mac notification, then the phone.

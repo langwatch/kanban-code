@@ -231,7 +231,7 @@ struct RemoteControlHostTests {
         mirrored.machineId = "machine_box"
         store.dispatch(.attentionRaised(mirrored))
         let minted = try await host.mintAttentionSso(id: "vault_box")
-        #expect(minted["aws:lw-dev"]?.AccessKeyId == "ASIASSO")
+        #expect(minted.credentials["aws:lw-dev"]?.AccessKeyId == "ASIASSO")
         // Nothing for a request that is not open here.
         try await host.resolveAttention(id: "vault_box", resolution: "Deny", by: "phone")
         await #expect(throws: RemoteHostError.self) { try await host.mintAttentionSso(id: "vault_box") }
@@ -251,6 +251,149 @@ struct RemoteControlHostTests {
             #expect(error.message.contains("aws sso login --sso-session langwatch-sso"))
         }
         #expect(store.state.attentionRequests["vault_sso"]?.isOpen == true)
+    }
+
+    /// A device-code sign-in the test ends by hand; the SSO session stays
+    /// expired until it ends signed in.
+    private final class FakeDeviceLogin: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _outcome: AwsSsoDeviceLogin.Outcome?
+        private var _starts = 0
+        private var _signedIn = false
+        var starts: Int { lock.withLock { _starts } }
+        var signedIn: Bool { lock.withLock { _signedIn } }
+        let started = Date()
+
+        func start(_ profile: String, _ session: String?) -> AwsSsoDeviceLogin {
+            let code = lock.withLock { () -> String in
+                _starts += 1
+                _outcome = nil
+                return "CODE-\(_starts)"
+            }
+            let prompt = AwsSsoSignIn(session: session ?? profile, verificationUri: "https://device.sso.example/",
+                                      verificationUriComplete: "https://device.sso.example/?user_code=\(code)", userCode: code,
+                                      startedAt: started, expiresAt: started.addingTimeInterval(600))
+            return AwsSsoDeviceLogin(prompt: prompt, finished: { await self.wait() })
+        }
+
+        private func wait() async -> AwsSsoDeviceLogin.Outcome {
+            while true {
+                if let outcome = lock.withLock({ _outcome }) { return outcome }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+
+        func end(_ outcome: AwsSsoDeviceLogin.Outcome) {
+            lock.withLock {
+                _outcome = outcome
+                if outcome == .signedIn { _signedIn = true }
+            }
+        }
+    }
+
+    private func makeSignInHost(_ login: FakeDeviceLogin, _ delivered: Delivered) -> (MasterRemoteControlHost, BoardStore) {
+        let (host, store, _) = makeHost { engine in
+            engine.vaultUnsealed = { id, unsealed in delivered.add(id, unsealed) }
+            engine.ssoCredentials = { profile in
+                guard login.signedIn else { throw AwsSso.SsoError.expired(profile: profile, session: "langwatch-sso") }
+                return Self.ssoCredentials
+            }
+            engine.ssoDeviceLogin = { profile, session in login.start(profile, session) }
+        }
+        return (host, store)
+    }
+
+    @Test("a phone approval that finds the SSO session expired waits on a device sign-in and goes through once it is done")
+    func ssoApprovalWaitsOnTheDeviceSignIn() async throws {
+        let login = FakeDeviceLogin()
+        let delivered = Delivered()
+        let (host, store) = makeSignInHost(login, delivered)
+        store.dispatch(.attentionRaised(ssoApproval("vault_sso")))
+        do {
+            try await host.resolveAttention(id: "vault_sso", resolution: "Approve once", by: "phone")
+            Issue.record("the answer waits on the sign-in")
+        } catch let error as RemoteHostError {
+            #expect(error.message == AttentionAnswerCopy.awaitingSsoSignIn)
+        }
+        let held = try #require(store.state.attentionRequests["vault_sso"])
+        #expect(held.isOpen)
+        #expect(held.ssoSignIn?.userCode == "CODE-1")
+        #expect(held.ssoSignIn?.openURL == "https://device.sso.example/?user_code=CODE-1")
+        #expect(held.ssoSignIn?.session == "langwatch-sso")
+        #expect(store.state.openAttentionRequests.first { $0.id == "vault_sso" }?.ssoSignIn?.state == .waiting)
+        #expect(delivered.items["vault_sso"] == nil)
+
+        // The owner signs in on the phone: no second approval.
+        login.end(.signedIn)
+        await waitFor { store.state.attentionRequests["vault_sso"]?.isOpen == false }
+        let sent = try #require(store.state.attentionRequests["vault_sso"])
+        #expect(sent.resolution == "Approve once" && sent.resolvedBy == "phone")
+        #expect(sent.ssoSignIn == nil)
+        #expect(delivered.items["vault_sso"]?.credentials["aws:lw-dev"]?.AccessKeyId == "ASIASSO")
+    }
+
+    @Test("an expired device code shows as expired, and approving again starts a new one")
+    func ssoDeviceCodeExpires() async throws {
+        let login = FakeDeviceLogin()
+        let delivered = Delivered()
+        let (host, store) = makeSignInHost(login, delivered)
+        store.dispatch(.attentionRaised(ssoApproval("vault_sso")))
+        _ = try? await host.resolveAttention(id: "vault_sso", resolution: "Approve once", by: "phone")
+        login.end(.expired)
+        await waitFor { store.state.attentionRequests["vault_sso"]?.ssoSignIn?.state == .expired }
+        #expect(store.state.attentionRequests["vault_sso"]?.ssoSignIn?.state == .expired)
+        #expect(store.state.attentionRequests["vault_sso"]?.isOpen == true)
+
+        do {
+            try await host.resolveAttention(id: "vault_sso", resolution: "Approve once", by: "phone")
+            Issue.record("the answer waits on the new sign-in")
+        } catch let error as RemoteHostError {
+            #expect(error.message == AttentionAnswerCopy.awaitingSsoSignIn)
+        }
+        #expect(login.starts == 2)
+        #expect(store.state.attentionRequests["vault_sso"]?.ssoSignIn?.userCode == "CODE-2")
+        #expect(store.state.attentionRequests["vault_sso"]?.ssoSignIn?.state == .waiting)
+        login.end(.signedIn)
+        await waitFor { store.state.attentionRequests["vault_sso"]?.isOpen == false }
+        #expect(delivered.items["vault_sso"] != nil)
+    }
+
+    @Test("several approvals wait on one sign-in, and a refusal while it runs stays a refusal")
+    func ssoSignInSharedAndRefused() async throws {
+        let login = FakeDeviceLogin()
+        let delivered = Delivered()
+        let (host, store) = makeSignInHost(login, delivered)
+        store.dispatch(.attentionRaised(ssoApproval("vault_a")))
+        store.dispatch(.attentionRaised(ssoApproval("vault_b")))
+        store.dispatch(.attentionRaised(ssoApproval("vault_c")))
+        for id in ["vault_a", "vault_b", "vault_c"] {
+            _ = try? await host.resolveAttention(id: id, resolution: "Approve once", by: "phone")
+        }
+        #expect(["vault_a", "vault_b", "vault_c"].allSatisfy { store.state.attentionRequests[$0]?.ssoSignIn != nil })
+        try await host.resolveAttention(id: "vault_c", resolution: "Deny", by: "phone")
+        login.end(.signedIn)
+        await waitFor { store.state.attentionRequests["vault_a"]?.isOpen == false && store.state.attentionRequests["vault_b"]?.isOpen == false }
+        #expect(store.state.attentionRequests["vault_a"]?.resolution == "Approve once")
+        #expect(store.state.attentionRequests["vault_b"]?.resolution == "Approve once")
+        #expect(store.state.attentionRequests["vault_c"]?.resolution == "Deny")
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(delivered.items["vault_c"] == nil)
+    }
+
+    @Test("the Mac answers a server master's mint with the device sign-in while its session is expired")
+    func ssoMintForAPeerWaitsOnTheSignIn() async throws {
+        let login = FakeDeviceLogin()
+        let (host, store) = makeSignInHost(login, Delivered())
+        var mirrored = ssoApproval("vault_box")
+        mirrored.machineId = "machine_box"
+        store.dispatch(.attentionRaised(mirrored))
+        let waiting = try await host.mintAttentionSso(id: "vault_box")
+        #expect(waiting.credentials.isEmpty)
+        #expect(waiting.signIn?.userCode == "CODE-1")
+        login.end(.signedIn)
+        let minted = try await host.mintAttentionSso(id: "vault_box")
+        #expect(minted.credentials["aws:lw-dev"]?.AccessKeyId == "ASIASSO")
+        #expect(minted.signIn == nil)
     }
 
     @Test("answering a request twice with the same answer is quiet, and no refusal names the request id")

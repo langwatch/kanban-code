@@ -43,6 +43,10 @@ public struct AttentionRequest: Codable, Sendable, Equatable, Hashable, Identifi
     /// Set while the device that refused may still send a note: the
     /// refusal reaches the agent when the note arrives or at this time.
     public var noteUntil: Date?
+    /// An approval held while the owner signs in to AWS: the Mac's SSO
+    /// session had expired, so it started a device-code sign-in that any
+    /// device can finish. The approval goes through once it does.
+    public var ssoSignIn: AwsSsoSignIn?
 
     public init(
         id: String,
@@ -61,7 +65,8 @@ public struct AttentionRequest: Codable, Sendable, Equatable, Hashable, Identifi
         vault: VaultApprovalDetails? = nil,
         unseal: VaultUnsealChallenge? = nil,
         resolutionNote: String? = nil,
-        noteUntil: Date? = nil
+        noteUntil: Date? = nil,
+        ssoSignIn: AwsSsoSignIn? = nil
     ) {
         self.id = id
         self.cardId = cardId
@@ -80,6 +85,7 @@ public struct AttentionRequest: Codable, Sendable, Equatable, Hashable, Identifi
         self.unseal = unseal
         self.resolutionNote = resolutionNote
         self.noteUntil = noteUntil
+        self.ssoSignIn = ssoSignIn
     }
 
     /// Approving needs this device's vault key (Touch ID or Face ID). AWS
@@ -183,9 +189,13 @@ public enum DenialNote {
 /// profile.
 public struct AttentionSsoResponse: Codable, Sendable, Equatable {
     public var credentials: [String: AwsProcessCredentials]
+    /// Set instead of credentials while the Mac waits on a device-code
+    /// sign-in to AWS: the caller shows it and asks again later.
+    public var signIn: AwsSsoSignIn?
 
-    public init(credentials: [String: AwsProcessCredentials]) {
+    public init(credentials: [String: AwsProcessCredentials], signIn: AwsSsoSignIn? = nil) {
         self.credentials = credentials
+        self.signIn = signIn
     }
 }
 

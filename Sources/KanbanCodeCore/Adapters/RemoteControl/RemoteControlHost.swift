@@ -111,7 +111,7 @@ public protocol RemoteControlHost: AnyObject, Sendable {
 
     /// The AWS credentials from SSO an open vault approval asks for, from
     /// this machine's sign-in, for the master that owns the approval.
-    func mintAttentionSso(id: String) async throws -> [String: AwsProcessCredentials]
+    func mintAttentionSso(id: String) async throws -> AttentionSsoResponse
 
     /// Presence the Mac reported, for the escalation of the requests here.
     func reportPresence(_ presence: MacPresence) async
@@ -224,7 +224,7 @@ extension RemoteControlHost {
         throw RemoteHostError.notFound("this host takes no notes on attention requests")
     }
 
-    public func mintAttentionSso(id: String) async throws -> [String: AwsProcessCredentials] {
+    public func mintAttentionSso(id: String) async throws -> AttentionSsoResponse {
         throw RemoteHostError.notFound("this host has no attention requests")
     }
 

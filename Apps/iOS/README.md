@@ -31,6 +31,8 @@ TEST_RUNNER_KC_SHOT_DIR="$PWD/$D" make ios-test
 
 The two demos are two masters, a Mac and a box, sharing one devices file, so each token works on both. `MultiMasterTests` pairs both and checks the merged board, per-card routing, launching on a chosen machine, and the box going offline (it writes the `--exit-when` file, which stops the box demo; restart it before the next run).
 
+`SsoSignInTests` checks a vault approval held on an AWS sign-in (the code and the Sign in to AWS button, which opens Safari). Start a demo with `--attention <file>`, a JSON `{"requests": [...]}` holding a vault request whose `ssoSignIn` is waiting, and pass its link as `TEST_RUNNER_KC_SSO_PAIR_LINK`; without it the test skips.
+
 Pass links with `url=http://127.0.0.1:...`: the printed ones use the Tailscale address, which the Mac cannot reach from itself.
 
 - `--tmux-socket kc-demo` makes the demo's tmux cards real tmux sessions on a server of their own (`tmux -L kc-demo`), which the terminal scroll test needs.

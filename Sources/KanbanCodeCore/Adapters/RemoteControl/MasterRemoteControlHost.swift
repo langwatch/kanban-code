@@ -551,7 +551,7 @@ public final class MasterRemoteControlHost: RemoteControlHost, @unchecked Sendab
         try await engine.noteAttention(id: id, note: note, typing: typing)
     }
 
-    public func mintAttentionSso(id: String) async throws -> [String: AwsProcessCredentials] {
+    public func mintAttentionSso(id: String) async throws -> AttentionSsoResponse {
         try await engine.mintAttentionSso(id: id)
     }
 
