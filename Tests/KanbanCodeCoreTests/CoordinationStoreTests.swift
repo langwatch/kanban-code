@@ -23,6 +23,44 @@ struct CoordinationStoreTests {
         #expect(links.isEmpty)
     }
 
+    @Test("the file is parsed once, and again only after another process replaced it")
+    func parsedOnce() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try await CoordinationStore(basePath: dir).writeLinks([Link(id: "card_a", name: "One")])
+        let store = CoordinationStore(basePath: dir)
+        #expect(try await store.readLinks().map(\.name) == ["One"])
+        #expect(try await store.linkById("card_a") != nil)
+        #expect(await store.parses == 1)
+
+        try await store.updateLink(id: "card_a") { $0.name = "Two" }
+        #expect(try await store.readLinks().map(\.name) == ["Two"])
+        #expect(await store.parses == 1)
+
+        try await CoordinationStore(basePath: dir).updateLink(id: "card_a") { $0.name = "Three" }
+        #expect(try await store.readLinks().map(\.name) == ["Three"])
+        #expect(await store.parses == 2)
+
+        try FileManager.default.removeItem(atPath: dir + "/links.json")
+        #expect(try await store.readLinks().isEmpty)
+    }
+
+    @Test("links the file already holds are not written again")
+    func unchangedLinksAreNotWritten() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        let store = CoordinationStore(basePath: dir)
+        let link = Link(id: "card_a", name: "One")
+        try await store.writeLinks([link])
+        let written = FileFacts(dir + "/links.json")
+        try await store.writeLinks([link])
+        #expect(FileFacts(dir + "/links.json") == written)
+
+        try FileManager.default.removeItem(atPath: dir + "/links.json")
+        try await store.writeLinks([link])
+        #expect(try await CoordinationStore(basePath: dir).readLinks().count == 1)
+    }
+
     @Test("Write and read round-trip")
     func roundTrip() async throws {
         let dir = try makeTempDir()
@@ -37,7 +75,7 @@ struct CoordinationStoreTests {
         )
         try await store.writeLinks([link])
 
-        let read = try await store.readLinks()
+        let read = try await CoordinationStore(basePath: dir).readLinks()
         #expect(read.count == 1)
         #expect(read[0].sessionId == "abc-123")
         #expect(read[0].column == .inProgress)

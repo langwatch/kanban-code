@@ -9,6 +9,14 @@ public actor CoordinationStore {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
+    /// The cards of links.json as last read or written, and the file they are
+    /// in. The file is several megabytes and is asked for every few seconds,
+    /// so it is parsed only when another process replaced it.
+    private var cached: (file: FileFacts, links: [Link])?
+
+    /// How many times the file was parsed.
+    private(set) var parses = 0
+
     public init(basePath: String? = nil) {
         let base = basePath ?? (NSHomeDirectory() as NSString).appendingPathComponent(".kanban-code")
         self.basePath = base
@@ -87,8 +95,13 @@ public actor CoordinationStore {
 
     /// Read all links from the coordination file.
     public func readLinks() throws -> [Link] {
-        let container = try readContainer()
-        return container.links
+        let file = FileFacts(filePath)
+        if let cached, cached.file == file { return cached.links }
+        cached = nil
+        let links = try readContainer().links
+        // A file that changed while it was read is parsed again next time.
+        if let file, FileFacts(filePath) == file { cached = (file, links) }
+        return links
     }
 
     private func readContainer() throws -> LinksContainer {
@@ -97,6 +110,7 @@ public actor CoordinationStore {
             return LinksContainer(links: [])
         }
 
+        parses += 1
         let data = try Data(contentsOf: URL(fileURLWithPath: filePath))
         do {
             let report = PromptTrimReport()
@@ -120,12 +134,15 @@ public actor CoordinationStore {
         }
     }
 
-    /// Write all links to the coordination file (atomic).
+    /// Write all links to the coordination file (atomic). Links the file
+    /// already holds are not written again.
     /// Also maintains a rolling set of daily snapshots under
     /// `<filePath>.daily-<YYYY-MM-DD>.bak` so we never again lose card
     /// names/columns if a bug nukes state between runs. Keeps the most
     /// recent `dailyBackupRetention` snapshots.
     public func writeLinks(_ links: [Link]) throws {
+        if let cached, cached.file == FileFacts(filePath), cached.links == links { return }
+        cached = nil
         let fileManager = FileManager.default
         let dir = (filePath as NSString).deletingLastPathComponent
         try fileManager.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -139,6 +156,7 @@ public actor CoordinationStore {
         // .atomic renames a temp file over the old one, so a reader never
         // finds the file missing and takes the board for empty.
         try data.write(to: URL(fileURLWithPath: filePath), options: .atomic)
+        if let file = FileFacts(filePath) { cached = (file, links) }
     }
 
     // MARK: - Daily backup rotation
