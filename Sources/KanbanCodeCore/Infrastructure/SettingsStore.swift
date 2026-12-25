@@ -588,8 +588,7 @@ public actor SettingsStore {
         }
 
         // Check mtime — return cached if unchanged
-        let attrs = try? fileManager.attributesOfItem(atPath: filePath)
-        let mtime = attrs?[.modificationDate] as? Date
+        let mtime = FileFacts(filePath)?.modified
         if let cached = cachedSettings, let cachedMtime, mtime == cachedMtime {
             return cached
         }
@@ -614,7 +613,7 @@ public actor SettingsStore {
 
         // Update cache with the just-written value
         cachedSettings = settings
-        cachedMtime = (try? fileManager.attributesOfItem(atPath: filePath))?[.modificationDate] as? Date
+        cachedMtime = FileFacts(filePath)?.modified
     }
 
     /// The file path for external access.

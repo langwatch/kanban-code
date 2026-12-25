@@ -53,8 +53,7 @@ public final class GeminiSessionDiscovery: SessionDiscovery, @unchecked Sendable
             seenSlugs.insert(slug)
 
             // Check directory mtime — skip if unchanged
-            let dirAttrs = try? fileManager.attributesOfItem(atPath: chatsDir)
-            let dirMtime = dirAttrs?[.modificationDate] as? Date
+            let dirMtime = FileFacts(chatsDir)?.modified
             if let cached = dirMtimes[slug], dirMtime == cached {
                 continue
             }
@@ -78,8 +77,7 @@ public final class GeminiSessionDiscovery: SessionDiscovery, @unchecked Sendable
             for fileName in sessionFiles {
                 let filePath = (chatsDir as NSString).appendingPathComponent(fileName)
 
-                guard let attrs = try? fileManager.attributesOfItem(atPath: filePath),
-                      let mtime = attrs[.modificationDate] as? Date else {
+                guard let mtime = FileFacts(filePath)?.modified else {
                     continue
                 }
 

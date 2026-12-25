@@ -3306,12 +3306,12 @@ struct WorktreeCacheFingerprint: Equatable, Sendable {
     static func capture(repoRoot: String) -> WorktreeCacheFingerprint {
         let fm = FileManager.default
         let parent = (repoRoot as NSString).appendingPathComponent(".git/worktrees")
-        let parentMtime = (try? fm.attributesOfItem(atPath: parent))?[.modificationDate] as? Date
+        let parentMtime = FileFacts(parent)?.modified
         var maxHead: Date?
         if let entries = try? fm.contentsOfDirectory(atPath: parent) {
             for name in entries {
                 let head = (parent as NSString).appendingPathComponent("\(name)/HEAD")
-                guard let m = (try? fm.attributesOfItem(atPath: head))?[.modificationDate] as? Date else { continue }
+                guard let m = FileFacts(head)?.modified else { continue }
                 if maxHead == nil || m > maxHead! { maxHead = m }
             }
         }
@@ -3796,8 +3796,7 @@ public final class BoardStore: @unchecked Sendable {
                 for i in links.indices {
                     guard let watermark = links[i].manualOverrides.branchWatermark,
                           let sessionPath = links[i].sessionLink?.sessionPath else { continue }
-                    let attrs = try? FileManager.default.attributesOfItem(atPath: sessionPath)
-                    let fileSize = (attrs?[.size] as? Int) ?? 0
+                    let fileSize = FileFacts(sessionPath)?.size ?? 0
                     guard fileSize > watermark else { continue }
                     if let latest = try? await JsonlParser.extractLatestPushedBranch(
                         from: sessionPath, stopAtOffset: watermark

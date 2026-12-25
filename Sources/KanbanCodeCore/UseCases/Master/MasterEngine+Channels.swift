@@ -85,11 +85,8 @@ extension MasterEngine {
             guard !localChannelFiles.contains(relative), !relative.hasSuffix(".tmp"),
                   !(relative as NSString).lastPathComponent.hasPrefix(".") else { continue }
             let path = (root as NSString).appendingPathComponent(relative)
-            guard let attributes = try? fm.attributesOfItem(atPath: path),
-                  attributes[.type] as? FileAttributeType == .typeRegular else { continue }
-            let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
-            let mtime = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            out.append(RemoteChannelFile(path: relative, size: size, mtime: mtime))
+            guard let facts = FileFacts(path), facts.kind == .file else { continue }
+            out.append(RemoteChannelFile(path: relative, size: facts.size, mtime: facts.modified.timeIntervalSince1970))
         }
         return out.sorted { $0.path < $1.path }
     }
@@ -336,9 +333,9 @@ struct ChannelsMirror {
             guard let path = MasterEngine.channelFilePath(home: home, relative: file.path) else { continue }
             manifest.insert(file.path)
             if known[file.path] == file, fm.fileExists(atPath: path) { continue }
-            let attributes = try? fm.attributesOfItem(atPath: path)
-            let localSize = (attributes?[.size] as? NSNumber)?.intValue
-            let localMtime = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970
+            let local = FileFacts(path)
+            let localSize = local?.size
+            let localMtime = local?.modified.timeIntervalSince1970
             if localSize == file.size, let localMtime, abs(localMtime - file.mtime) < 0.001 {
                 known[file.path] = file
                 continue

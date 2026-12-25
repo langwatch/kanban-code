@@ -599,8 +599,7 @@ public final class MasterEngine {
 
     nonisolated static func newestFile(from paths: [String]) -> String? {
         paths.compactMap { path -> (String, Date)? in
-            guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-                  let mtime = attrs[.modificationDate] as? Date else { return nil }
+            guard let mtime = FileFacts(path)?.modified else { return nil }
             return (path, mtime)
         }
         .max { $0.1 < $1.1 }?

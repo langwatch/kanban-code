@@ -210,12 +210,9 @@ extension MasterEngine {
         guard let transcriptPath else { return false }
         let contextPath = (NSHomeDirectory() as NSString)
             .appendingPathComponent(".kanban-code/context/\(sessionId).json")
-        let modified = { (path: String) -> Date? in
-            (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
-        }
         return SelfCompactPolicy.readingIsStale(
-            contextModifiedAt: modified(contextPath),
-            transcriptModifiedAt: modified(transcriptPath)
+            contextModifiedAt: FileFacts(contextPath)?.modified,
+            transcriptModifiedAt: FileFacts(transcriptPath)?.modified
         )
     }
 

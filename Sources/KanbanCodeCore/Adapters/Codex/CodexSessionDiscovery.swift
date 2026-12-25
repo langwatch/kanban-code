@@ -33,8 +33,7 @@ public final class CodexSessionDiscovery: SessionDiscovery, @unchecked Sendable 
         }
 
         for filePath in files {
-            guard let attrs = try? fileManager.attributesOfItem(atPath: filePath),
-                  let mtime = attrs[.modificationDate] as? Date else { continue }
+            guard let mtime = FileFacts(filePath)?.modified else { continue }
 
             if fileMtimes[filePath] == mtime {
                 if let id = sessionIdByFile[filePath], let cached = cachedSessions[id], cached.jsonlPath == filePath,

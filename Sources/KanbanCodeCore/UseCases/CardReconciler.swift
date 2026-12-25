@@ -446,6 +446,8 @@ public enum CardReconciler {
             var cardIdByConversation: [String: String] = [:]
             for (id, link) in linksById {
                 guard let sessionId = link.sessionLink?.sessionId else { continue }
+                // Its session runs on the master that owns it.
+                if let local = snapshot.localMachineId, let owner = link.ownerMachine, owner != local { continue }
                 let rushId = RushSessionName.rushId(sessionId: sessionId)
                 if cardIdByRushId[rushId] == nil { cardIdByRushId[rushId] = id }
                 if cardIdByConversation[sessionId] == nil { cardIdByConversation[sessionId] = id }

@@ -42,7 +42,7 @@ public final class ConversationStore: @unchecked Sendable {
     }
 
     private func modified(_ path: String) -> Date {
-        ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date) ?? .distantPast
+        FileFacts(path)?.modified ?? .distantPast
     }
 
     /// Where the card's log is read from: its own when the card is this
@@ -83,15 +83,15 @@ public final class ConversationStore: @unchecked Sendable {
     /// outside the lock, so a reader on the main thread never waits on a
     /// long fold another thread is doing.
     public func threads(atPath path: String) -> [ConversationThread] {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else {
+        guard let facts = FileFacts(path) else {
             foldLock.lock()
             folded[path] = nil
             foldLock.unlock()
             return []
         }
-        let size = (attrs[.size] as? Int) ?? 0
-        let modified = (attrs[.modificationDate] as? Date) ?? .distantPast
-        let fileNumber = (attrs[.systemFileNumber] as? NSNumber)?.intValue
+        let size = facts.size
+        let modified = facts.modified
+        let fileNumber = Int(facts.inode)
         foldLock.lock()
         let cached = folded[path]
         foldLock.unlock()
@@ -161,11 +161,10 @@ public final class ConversationStore: @unchecked Sendable {
         func add(_ dir: String, machine: String?) {
             for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".jsonl") {
                 let path = (dir as NSString).appendingPathComponent(name)
-                guard let attrs = try? fm.attributesOfItem(atPath: path) else { continue }
+                guard let facts = FileFacts(path) else { continue }
                 files.append(ConversationLogFile(
                     path: path, cardId: String(name.dropLast(".jsonl".count)), machineId: machine,
-                    size: (attrs[.size] as? Int) ?? 0,
-                    modified: (attrs[.modificationDate] as? Date) ?? .distantPast))
+                    size: facts.size, modified: facts.modified))
             }
         }
         add(directory, machine: nil)

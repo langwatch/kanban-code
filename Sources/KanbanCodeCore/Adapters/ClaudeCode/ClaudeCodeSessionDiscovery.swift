@@ -72,8 +72,7 @@ public final class ClaudeCodeSessionDiscovery: SessionDiscovery, @unchecked Send
             seenDirs.insert(dirName)
 
             // Check directory mtime — skip entirely if unchanged
-            let dirAttrs = try? fileManager.attributesOfItem(atPath: dirPath)
-            let dirMtime = dirAttrs?[.modificationDate] as? Date
+            let dirMtime = FileFacts(dirPath)?.modified
             if let cached = dirMtimes[dirName], dirMtime == cached {
                 continue // No files added/removed in this directory
             }
@@ -106,8 +105,7 @@ public final class ClaudeCodeSessionDiscovery: SessionDiscovery, @unchecked Send
                 }
                 dirSessions.insert(sessionId)
 
-                guard let attrs = try? fileManager.attributesOfItem(atPath: filePath),
-                      let mtime = attrs[.modificationDate] as? Date else {
+                guard let mtime = FileFacts(filePath)?.modified else {
                     continue
                 }
 

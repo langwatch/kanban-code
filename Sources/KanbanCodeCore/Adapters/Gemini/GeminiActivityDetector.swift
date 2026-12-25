@@ -64,7 +64,6 @@ public actor GeminiActivityDetector: ActivityDetector {
         // handleHookEvent for rationale.
         let filtered = sessionPaths.filter { !CodingAssistant.gemini.ownedByOther(sessionPath: $0.value) }
 
-        let fileManager = FileManager.default
         var states: [String: ActivityState] = [:]
 
         for (sessionId, path) in filtered {
@@ -83,8 +82,7 @@ public actor GeminiActivityDetector: ActivityDetector {
             }
 
             // Fall back to file polling
-            guard let attrs = try? fileManager.attributesOfItem(atPath: path),
-                  let mtime = attrs[.modificationDate] as? Date else {
+            guard let mtime = FileFacts(path)?.modified else {
                 states[sessionId] = .ended
                 continue
             }

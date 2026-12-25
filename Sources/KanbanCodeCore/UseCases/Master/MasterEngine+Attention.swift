@@ -58,10 +58,8 @@ extension MasterEngine {
             seenPaths.insert(candidate.path)
             liveSessions.insert(candidate.sessionId)
             let path = candidate.path
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
-                  let size = (attributes[.size] as? NSNumber)?.uint64Value,
-                  let modified = attributes[.modificationDate] as? Date
-            else { continue }
+            guard let facts = FileFacts(path) else { continue }
+            let (size, modified) = (UInt64(facts.size), facts.modified)
             var mark = attentionScanMarks[path]
             if mark?.size != size || mark?.modified != modified {
                 let (pending, lastLineAt) = await Task.detached(priority: .utility) {

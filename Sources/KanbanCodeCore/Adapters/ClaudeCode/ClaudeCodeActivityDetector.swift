@@ -116,12 +116,10 @@ public actor ClaudeCodeActivityDetector: ActivityDetector {
             self.sessionPaths[id] = path
         }
 
-        let fileManager = FileManager.default
         var states: [String: ActivityState] = [:]
 
         for (sessionId, path) in filtered {
-            guard let attrs = try? fileManager.attributesOfItem(atPath: path),
-                  let mtime = attrs[.modificationDate] as? Date else {
+            guard let mtime = FileFacts(path)?.modified else {
                 states[sessionId] = .ended
                 continue
             }
@@ -255,8 +253,7 @@ public actor ClaudeCodeActivityDetector: ActivityDetector {
 
     /// Quick mtime check — returns seconds since file was last modified, or nil on error.
     private static func fileAge(_ path: String) -> TimeInterval? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-              let mtime = attrs[.modificationDate] as? Date else { return nil }
+        guard let mtime = FileFacts(path)?.modified else { return nil }
         return Date.now.timeIntervalSince(mtime)
     }
 

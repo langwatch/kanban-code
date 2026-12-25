@@ -27,12 +27,10 @@ public actor CodexActivityDetector: ActivityDetector {
         // picks it over Claude's correct `.ended` and auto-unarchives the card.
         let filtered = sessionPaths.filter { !CodingAssistant.codex.ownedByOther(sessionPath: $0.value) }
 
-        let fileManager = FileManager.default
         var states: [String: ActivityState] = [:]
 
         for (sessionId, path) in filtered {
-            guard let attrs = try? fileManager.attributesOfItem(atPath: path),
-                  let mtime = attrs[.modificationDate] as? Date else {
+            guard let mtime = FileFacts(path)?.modified else {
                 states[sessionId] = .ended
                 continue
             }

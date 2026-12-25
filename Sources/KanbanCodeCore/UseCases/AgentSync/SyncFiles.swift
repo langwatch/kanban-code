@@ -297,17 +297,9 @@ public struct SyncScanner: Sendable {
     }
 
     static func lstat(_ path: String) -> (kind: SyncItem.Kind?, isDirectory: Bool, size: Int, mtime: Double, mode: Int)? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else { return nil }
-        let type = attrs[.type] as? FileAttributeType
-        let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
-        let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0o644
-        switch type {
-        case .typeSymbolicLink: return (.symlink, false, size, mtime, mode)
-        case .typeRegular: return (.file, false, size, mtime, mode)
-        case .typeDirectory: return (nil, true, size, mtime, mode)
-        default: return (nil, false, size, mtime, mode)
-        }
+        guard let facts = FileFacts(path) else { return nil }
+        let kind: SyncItem.Kind? = facts.kind == .symlink ? .symlink : facts.kind == .file ? .file : nil
+        return (kind, facts.kind == .directory, facts.size, facts.modified.timeIntervalSince1970, facts.mode)
     }
 
     private func collect(root: String, excludes: SyncExcludes, only: Set<String>?, into found: inout [String: Found]) {

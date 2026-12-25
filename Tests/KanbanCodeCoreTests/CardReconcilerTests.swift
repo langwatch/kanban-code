@@ -1641,6 +1641,16 @@ struct WorktreeRootTests {
         #expect(result["card_orphan"]?.tmuxLink?.sessionName == "rush-abcdef01")
     }
 
+    @Test("a rush host here never goes to a card another master runs")
+    func rushHostOfAnotherMastersCard() {
+        let theirs = Link(id: "card_theirs", projectPath: "/project", column: .done,
+                          sessionLink: SessionLink(sessionId: "abcdef01-0000"), ownerMachine: "BOX")
+        let snapshot = CardReconciler.DiscoverySnapshot(
+            sessions: [], tmuxSessions: [TmuxSession(name: "rush-abcdef01", path: "/project")],
+            didScanTmux: true, localMachineId: "MAC")
+        #expect(CardReconciler.reconcile(existing: [theirs], snapshot: snapshot).first?.tmuxLink == nil)
+    }
+
     @Test("hundreds of rush hosts no card has do not each search every card")
     func manyUnclaimedRushHosts() {
         let cards = (0..<1600).map { n in
