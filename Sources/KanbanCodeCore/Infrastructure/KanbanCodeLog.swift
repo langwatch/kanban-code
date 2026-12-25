@@ -37,8 +37,9 @@ public enum KanbanCodeLog {
         return env["KANBAN_CODE_DEBUG_LOGS"] == "1" || env["KANBAN_DEBUG"] == "1"
     }()
 
-    /// On startup, if the log file exceeds maxLogSize, keep only the tail.
-    private static func rotateIfNeeded(path: String) {
+    /// If the log file exceeds maxLogSize, keep only the tail: at the start,
+    /// and as it grows, since a server runs for weeks.
+    static func rotateIfNeeded(path: String, maxLogSize: UInt64 = maxLogSize, keepAfterRotation: Int = keepAfterRotation) {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
               let size = attrs[.size] as? UInt64,
               size > maxLogSize else { return }
@@ -97,8 +98,9 @@ public enum KanbanCodeLog {
                 }
                 let handle = try FileHandle(forWritingTo: url)
                 defer { try? handle.close() }
-                try handle.seekToEnd()
+                let size = try handle.seekToEnd()
                 try handle.write(contentsOf: data)
+                if size > maxLogSize { rotateIfNeeded(path: logPath) }
             } catch {
                 // Logging is fire-and-forget — dropping a line on a transient
                 // I/O failure is vastly preferable to crashing the UI.

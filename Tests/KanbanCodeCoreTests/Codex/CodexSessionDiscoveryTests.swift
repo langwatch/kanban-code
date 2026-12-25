@@ -58,6 +58,19 @@ struct CodexSessionDiscoveryTests {
         #expect(sessions[0].name == "Indexed Codex Session")
     }
 
+    @Test("When the newest file of a session goes, the session is read from the other one")
+    func anotherFileTakesOver() async throws {
+        let dir = try makeTempCodexDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        for day in ["2026/04/19", "2026/04/20"] { _ = try createSessionFile(at: dir, sessionId: "codex-twice", dayPath: day) }
+        let discovery = CodexSessionDiscovery(codexDir: dir)
+        let used = try #require(try await discovery.discoverSessions().first?.jsonlPath)
+        #expect(try await discovery.discoverSessions().map(\.jsonlPath) == [used])
+        try FileManager.default.removeItem(atPath: used)
+        let left = try await discovery.discoverSessions().map(\.jsonlPath)
+        #expect(left.count == 1 && left.first != used)
+    }
+
     @Test("Ignores empty Codex session files")
     func ignoresEmptySessions() async throws {
         let dir = try makeTempCodexDir()

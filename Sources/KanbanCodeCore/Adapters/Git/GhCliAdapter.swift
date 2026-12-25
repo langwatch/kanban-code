@@ -10,9 +10,13 @@ public final class GhCliAdapter: PRTrackerPort, @unchecked Sendable {
     /// repo identity.
     private let slugLock = NSLock()
     private var slugCache: [String: (owner: String, name: String, host: String)] = [:]
+    /// When each folder with no GitHub repository was last asked about.
+    private var unresolvedSlugs: [String: Date] = [:]
+    /// How long such a folder is left before git and gh are asked again.
+    static let unresolvedSlugInterval: TimeInterval = 600
 
-    public init() {
-        self.ghPath = ShellCommand.findExecutable("gh") ?? "gh"
+    public init(ghPath: String? = nil) {
+        self.ghPath = ghPath ?? ShellCommand.findExecutable("gh") ?? "gh"
     }
 
     /// Parse a git remote URL into (owner, name, host). Handles
@@ -51,7 +55,14 @@ public final class GhCliAdapter: PRTrackerPort, @unchecked Sendable {
     }
 
     private func storeSlug(_ slug: (owner: String, name: String, host: String), for repoRoot: String) {
-        slugLock.withLock { slugCache[repoRoot] = slug }
+        slugLock.withLock {
+            slugCache[repoRoot] = slug
+            unresolvedSlugs[repoRoot] = nil
+        }
+    }
+
+    private func isUnresolved(_ repoRoot: String, now: Date) -> Bool {
+        slugLock.withLock { unresolvedSlugs[repoRoot].map { now.timeIntervalSince($0) < Self.unresolvedSlugInterval } ?? false }
     }
 
     /// Records the repository ("host/owner/name") of a path with no checkout
@@ -62,17 +73,22 @@ public final class GhCliAdapter: PRTrackerPort, @unchecked Sendable {
         storeSlug((owner: parts[1], name: parts[2], host: parts[0]), for: repoRoot)
     }
 
-    public func resolveRepoSlug(repoRoot: String) async -> (owner: String, name: String, host: String)? {
+    /// Nil for a folder that is not here or has no GitHub repository.
+    public func resolveRepoSlug(repoRoot: String, now: Date = Date()) async -> (owner: String, name: String, host: String)? {
         if let hit = cachedSlug(for: repoRoot) {
             return hit
         }
+        guard !isUnresolved(repoRoot, now: now) else { return nil }
+        // A card can carry the path another machine wrote, with a `~`.
+        let directory = (repoRoot as NSString).expandingTildeInPath
+        guard FileManager.default.fileExists(atPath: directory) else { return nil }
 
         var resolved: (owner: String, name: String, host: String)?
         let gitPath = ShellCommand.findExecutable("git") ?? "git"
         if let out = try? await ShellCommand.run(
             gitPath,
             arguments: ["remote", "get-url", "origin"],
-            currentDirectory: repoRoot
+            currentDirectory: directory
         ), out.succeeded {
             resolved = Self.parseRepoSlug(out.stdout)
         }
@@ -81,7 +97,7 @@ public final class GhCliAdapter: PRTrackerPort, @unchecked Sendable {
             let repoResult = try? await ShellCommand.run(
                 ghPath,
                 arguments: ["repo", "view", "--json", "owner,name"],
-                currentDirectory: repoRoot
+                currentDirectory: directory
             )
             if let repoResult, repoResult.succeeded,
                let repoData = repoResult.stdout.data(using: .utf8),
@@ -95,6 +111,8 @@ public final class GhCliAdapter: PRTrackerPort, @unchecked Sendable {
 
         if let resolved {
             storeSlug(resolved, for: repoRoot)
+        } else {
+            slugLock.withLock { unresolvedSlugs[repoRoot] = now }
         }
         return resolved
     }

@@ -8,7 +8,7 @@ public struct RushSessionInfo: Decodable, Sendable, Equatable {
     public let cwd: String
     public let name: String?
     public let state: String
-    public let alive: Bool
+    public var alive: Bool
     /// rush ended the host between turns (it rests a few seconds after a
     /// turn ends). The session is still open: a message wakes it.
     public var sleeping: Bool
@@ -132,14 +132,7 @@ private struct RushLimit: Decodable {
         RemoteUsageLimit(window: window ?? "", resetsAt: resetsAt.flatMap(Self.date))
     }
 
-    static func date(_ text: String) -> Date? {
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        if let date = plain.date(from: text) { return date }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: text)
-    }
+    static func date(_ text: String) -> Date? { ISO8601Timestamp.parse(text) }
 }
 
 /// What `rush session start` needs to run a card's assistant session.
@@ -212,9 +205,17 @@ public final class RushCliAdapter: @unchecked Sendable {
     private let scratchDirectory: String
     /// The machine the hosts run on, nil for this one.
     private let remote: (any RemoteCommandRunner)?
+    /// The hosts between two `rush session list`, for the rush this machine
+    /// has; nil lists every time.
+    private let snapshot: RushHostSnapshot?
 
-    public init(executable: String? = nil, scratchDirectory: String? = nil) {
+    /// `sessionsDirectory` is where that rush keeps its sessions. It is
+    /// known for the installed rush; one given by path is listed every time
+    /// unless its folder is given too.
+    public init(executable: String? = nil, scratchDirectory: String? = nil, sessionsDirectory: String? = nil) {
         self.executable = executable
+        let directory = sessionsDirectory ?? (executable == nil ? RushHostSnapshot.defaultDirectory() : nil)
+        self.snapshot = directory.map(RushHostSnapshot.shared(directory:))
         self.scratchDirectory = scratchDirectory
             ?? (NSHomeDirectory() as NSString).appendingPathComponent(".kanban-code/tmp/rush")
         self.remote = nil
@@ -227,6 +228,7 @@ public final class RushCliAdapter: @unchecked Sendable {
         self.executable = executable
         self.scratchDirectory = scratchDirectory
         self.remote = runner
+        self.snapshot = nil
     }
 
     public var isRemote: Bool { remote != nil }
@@ -474,6 +476,11 @@ public final class RushCliAdapter: @unchecked Sendable {
 
     /// Every host rush knows, stopped ones included.
     public func list() async throws -> [RushSessionInfo] {
+        guard let snapshot else { return try await listNow() }
+        return try await snapshot.hosts { try await self.listNow() }
+    }
+
+    private func listNow() async throws -> [RushSessionInfo] {
         let out = try await run(["session", "list", "--json"], timeout: 45)
         let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed == "null" { return [] }

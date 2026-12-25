@@ -6,6 +6,9 @@ public final class CodexSessionDiscovery: SessionDiscovery, @unchecked Sendable 
     private let codexDir: String
     private var cachedSessions: [String: Session] = [:]
     private var fileMtimes: [String: Date] = [:]
+    /// The session each file holds; a file with none has no entry, and is
+    /// read again only once it changes.
+    private var sessionIdByFile: [String: String] = [:]
 
     public init(codexDir: String? = nil) {
         self.codexDir = codexDir
@@ -22,6 +25,10 @@ public final class CodexSessionDiscovery: SessionDiscovery, @unchecked Sendable 
 
         for removedPath in Set(fileMtimes.keys).subtracting(seenFiles) {
             fileMtimes.removeValue(forKey: removedPath)
+            if let id = sessionIdByFile.removeValue(forKey: removedPath) {
+                // Another file of the same session takes its place.
+                for (path, other) in sessionIdByFile where other == id { fileMtimes[path] = nil }
+            }
             cachedSessions = cachedSessions.filter { $0.value.jsonlPath != removedPath }
         }
 
@@ -29,10 +36,9 @@ public final class CodexSessionDiscovery: SessionDiscovery, @unchecked Sendable 
             guard let attrs = try? fileManager.attributesOfItem(atPath: filePath),
                   let mtime = attrs[.modificationDate] as? Date else { continue }
 
-            if let cachedMtime = fileMtimes[filePath],
-               cachedMtime == mtime,
-               let cached = cachedSessions.values.first(where: { $0.jsonlPath == filePath }) {
-                if let name = index[cached.id], cached.name != name {
+            if fileMtimes[filePath] == mtime {
+                if let id = sessionIdByFile[filePath], let cached = cachedSessions[id], cached.jsonlPath == filePath,
+                   let name = index[cached.id], cached.name != name {
                     var updated = cached
                     updated.name = name
                     cachedSessions[cached.id] = updated
@@ -41,11 +47,13 @@ public final class CodexSessionDiscovery: SessionDiscovery, @unchecked Sendable 
             }
 
             fileMtimes[filePath] = mtime
+            sessionIdByFile[filePath] = nil
 
             guard let metadata = try? await CodexSessionParser.extractMetadata(from: filePath) else {
                 continue
             }
 
+            sessionIdByFile[filePath] = metadata.sessionId
             cachedSessions[metadata.sessionId] = Session(
                 id: metadata.sessionId,
                 name: index[metadata.sessionId],

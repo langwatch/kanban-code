@@ -950,6 +950,19 @@ public final class RemoteControlServer: Sendable {
             }
         )
 
+        // A client that vanished without closing (a Mac that went to sleep)
+        // leaves the pings unanswered, which ends the connection and with it
+        // the process, however quiet the terminal is.
+        let pingInterval = options.pingInterval
+        let pinger = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(pingInterval))
+                guard !Task.isCancelled else { return }
+                ws.sendPing()
+            }
+        }
+        defer { pinger.cancel() }
+
         while true {
             guard let message = try? await ws.receive() else { break }
             switch message {

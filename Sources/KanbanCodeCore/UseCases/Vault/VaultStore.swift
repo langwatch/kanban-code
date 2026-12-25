@@ -909,11 +909,5 @@ enum VaultDates {
         return f.string(from: date)
     }
 
-    static func parse(_ text: String) -> Date? {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: text) { return d }
-        f.formatOptions = [.withInternetDateTime]
-        return f.date(from: text)
-    }
+    static func parse(_ text: String) -> Date? { ISO8601Timestamp.parse(text) }
 }

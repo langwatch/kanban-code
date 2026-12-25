@@ -1640,4 +1640,18 @@ struct WorktreeRootTests {
         #expect(result["card_neighbour"]?.tmuxLink == nil)
         #expect(result["card_orphan"]?.tmuxLink?.sessionName == "rush-abcdef01")
     }
+
+    @Test("hundreds of rush hosts no card has do not each search every card")
+    func manyUnclaimedRushHosts() {
+        let cards = (0..<1600).map { n in
+            Link(id: "card_\(n)", projectPath: "/project", column: .done,
+                 sessionLink: SessionLink(sessionId: String(format: "%08x-0000-4000-8000-000000000000", n)))
+        }
+        let hosts = (0..<400).map { TmuxSession(name: String(format: "rush-ff%06x", $0), path: "/project") }
+        let snapshot = CardReconciler.DiscoverySnapshot(sessions: [], tmuxSessions: hosts, didScanTmux: true)
+        var result: [Link] = []
+        let took = ContinuousClock().measure { result = CardReconciler.reconcile(existing: cards, snapshot: snapshot) }
+        #expect(result.allSatisfy { $0.tmuxLink == nil })
+        #expect(took < .milliseconds(700))
+    }
 }

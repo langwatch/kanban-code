@@ -261,6 +261,11 @@ public enum CardReconciler {
             }
         }
 
+        // Cards launching without a session or worktree yet, the only ones
+        // an unclaimed worktree can go to.
+        let launchingIds = linksById.values
+            .filter { $0.isLaunching == true && $0.sessionLink == nil && $0.worktreeLink == nil }.map(\.id)
+
         for (repoRoot, worktrees) in snapshot.worktrees {
             for worktree in worktrees {
                 guard !worktree.isBare else { continue }
@@ -283,7 +288,7 @@ public enum CardReconciler {
                     // one in the repo: a resume or a launch in a repo full of
                     // other worktrees must not take them all (and their PRs).
                     let worktreeName = (worktree.path as NSString).lastPathComponent
-                    let launchingCard = linksById.first { (_, link) in
+                    let launchingCard = launchingIds.compactMap({ linksById[$0] }).first { link in
                         guard link.isLaunching == true, link.sessionLink == nil, link.worktreeLink == nil,
                               let projectPath = link.projectPath,
                               repoRoot == projectPath
@@ -293,7 +298,7 @@ public enum CardReconciler {
                         let namedByLaunch = link.tmuxLink?.sessionName == "\(projectName)-\(worktreeName)"
                         return namedByLaunch || unclaimedWorktreeCount[repoRoot] == 1
                     }
-                    if let (launchingId, _) = launchingCard {
+                    if let launchingId = launchingCard?.id {
                         KanbanCodeLog.info("reconciler", "Associating worktree branch=\(baseName) with launching card \(launchingId.prefix(12))")
                         var link = linksById[launchingId]!
                         link.worktreeLink = WorktreeLink(path: worktree.path, branch: baseName)
@@ -335,24 +340,23 @@ public enum CardReconciler {
         // B1.5: Refresh worktree branches from snapshot.
         // Claude may switch branches inside an existing worktree — detect this
         // by matching on path and updating the branch if it changed.
+        var branchByWorktreePath: [String: String] = [:]
+        for worktree in snapshot.worktrees.values.joined() {
+            guard let branch = worktree.branch else { continue }
+            branchByWorktreePath[worktree.path] = branch.replacingOccurrences(of: "refs/heads/", with: "")
+        }
         for (_, link) in linksById {
             guard let wtPath = link.worktreeLink?.path,
-                  let oldBranch = link.worktreeLink?.branch else { continue }
-            for (_, worktrees) in snapshot.worktrees {
-                if let wt = worktrees.first(where: { $0.path == wtPath }),
-                   let newBranch = wt.branch?.replacingOccurrences(of: "refs/heads/", with: ""),
-                   newBranch != oldBranch {
-                    var updated = link
-                    updated.worktreeLink?.branch = newBranch
-                    updated.prLinks = []  // PR was matched via old branch — clear stale link
-                    linksById[link.id] = updated
-                    // Update branch index
-                    cardIdsByBranch[oldBranch]?.removeAll { $0 == link.id }
-                    cardIdsByBranch[newBranch, default: []].append(link.id)
-                    KanbanCodeLog.info("reconciler", "Branch changed on worktree \(wtPath): \(oldBranch) → \(newBranch)")
-                    break
-                }
-            }
+                  let oldBranch = link.worktreeLink?.branch,
+                  let newBranch = branchByWorktreePath[wtPath], newBranch != oldBranch else { continue }
+            var updated = link
+            updated.worktreeLink?.branch = newBranch
+            updated.prLinks = []  // PR was matched via old branch — clear stale link
+            linksById[link.id] = updated
+            // Update branch index
+            cardIdsByBranch[oldBranch]?.removeAll { $0 == link.id }
+            cardIdsByBranch[newBranch, default: []].append(link.id)
+            KanbanCodeLog.info("reconciler", "Branch changed on worktree \(wtPath): \(oldBranch) → \(newBranch)")
         }
 
         // B2. Absorb orphan worktree cards (worktreeLink but no session/name/manual)
@@ -436,6 +440,17 @@ public enum CardReconciler {
                 return names
             }()
 
+            // The card of each conversation, looked up once for every rush
+            // host: a machine keeps hundreds of hosts no card has.
+            var cardIdByRushId: [String: String] = [:]
+            var cardIdByConversation: [String: String] = [:]
+            for (id, link) in linksById {
+                guard let sessionId = link.sessionLink?.sessionId else { continue }
+                let rushId = RushSessionName.rushId(sessionId: sessionId)
+                if cardIdByRushId[rushId] == nil { cardIdByRushId[rushId] = id }
+                if cardIdByConversation[sessionId] == nil { cardIdByConversation[sessionId] = id }
+            }
+
             for sess in externalSessions {
                 guard !alreadyLinkedTmux.contains(sess.name) else { continue }
                 // A rush host is the assistant session of the card whose
@@ -445,12 +460,8 @@ public enum CardReconciler {
                 if let rushId = RushSessionName.rushId(fromName: sess.name) {
                     // A Codex host keeps the id it started with while the
                     // conversation it runs takes Codex's own id.
-                    guard let (cardId, link) = linksById.first(where: {
-                        $0.value.sessionLink.map {
-                            RushSessionName.rushId(sessionId: $0.sessionId) == rushId
-                                || (sess.rushSessionId != nil && $0.sessionId == sess.rushSessionId)
-                        } == true
-                    }), link.tmuxLink == nil else { continue }
+                    guard let cardId = cardIdByRushId[rushId] ?? sess.rushSessionId.flatMap({ cardIdByConversation[$0] }),
+                          let link = linksById[cardId], link.tmuxLink == nil else { continue }
                     var linked = link
                     linked.tmuxLink = TmuxLink(sessionName: sess.name)
                     linksById[cardId] = linked

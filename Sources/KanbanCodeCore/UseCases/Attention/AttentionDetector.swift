@@ -40,8 +40,6 @@ public enum AttentionDetector {
     public static func pendingDecision(inLines lines: [String]) -> PendingDecision? {
         var pending: [String: PendingDecision] = [:]
         var order: [String] = []
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
         for line in lines {
             guard line.contains("\"message\""),
@@ -51,7 +49,7 @@ public enum AttentionDetector {
             if obj["isSidechain"] as? Bool == true { continue }
             guard let message = obj["message"] as? [String: Any] else { continue }
             let type = obj["type"] as? String
-            let timestamp = (obj["timestamp"] as? String).flatMap { iso.date(from: $0) }
+            let timestamp = (obj["timestamp"] as? String).flatMap(ISO8601Timestamp.parse)
 
             if type == "user" {
                 if let text = message["content"] as? String {
@@ -134,15 +132,13 @@ public enum AttentionDetector {
     /// Time of the newest user or assistant message: the conversation
     /// moving, not the harness writing hook or progress lines.
     public static func lastTimestamp(inLines lines: [String]) -> Date? {
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         for line in lines.reversed() {
             guard line.contains("\"type\":\"user\"") || line.contains("\"type\":\"assistant\""),
                   !line.contains("\"isSidechain\":true"),
                   let range = line.range(of: "\"timestamp\":\"") else { continue }
             let rest = line[range.upperBound...]
             guard let end = rest.firstIndex(of: "\"") else { continue }
-            if let date = iso.date(from: String(rest[..<end])) { return date }
+            if let date = ISO8601Timestamp.parse(String(rest[..<end])) { return date }
         }
         return nil
     }

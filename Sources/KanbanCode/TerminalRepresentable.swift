@@ -647,7 +647,24 @@ final class TerminalCache {
     private var remoteScrollEnter: Set<String> = []
     private var remoteScrollFlush: [String: Task<Void, Never>] = [:]
 
+    private var unshown = UnshownTerminals()
+
+    /// Closes the terminals whose card nobody has looked at for a while.
+    private func closeUnshownTerminals() {
+        for name in unshown.due(terminals.mapValues { $0.window != nil }) {
+            KanbanCodeLog.info("terminal-view", "closing the terminal of \(name): not shown for \(UnshownTerminals.limit)")
+            remove(name)
+        }
+    }
+
     private init() {
+        Task { [weak self] in
+            while let self {
+                self.closeUnshownTerminals()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+
         let tmux = Self.tmuxPath
 
         // Intercept keyDown events in terminal views for two purposes:
