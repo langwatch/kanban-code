@@ -196,6 +196,11 @@ export async function runScrub(
     }
     run.except = names;
   }
+  // A run changes files, so an argument it does not know stops it here.
+  const known = (i: number) =>
+    args[i] === "--once" || args[i] === "--except" || (once >= 0 && i === once + 1) || (except >= 0 && i === except + 1);
+  const unknown = args.find((_, i) => !known(i));
+  if (unknown !== undefined) throw new Error(`kv scrub: unknown argument ${unknown}, nothing was started`);
   const started = await client.call<ScrubStatus & { error?: string }>("POST", "../scrub/run", run);
   if (started.status >= 400) {
     out(`kv: ${started.body.error ?? `the master answered ${started.status}`}\n`);

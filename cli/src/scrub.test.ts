@@ -66,6 +66,14 @@ describe("kv scrub", () => {
     assert.match(printed, /would replace 41 values/);
   });
 
+  test("an argument it does not know starts no run", async () => {
+    for (const args of [["--help"], ["--dryrun"], ["--once", "on", "extra"]]) {
+      const c = client([{ machine: "box", schedule, running: false, lastRun: report(false) }]);
+      await assert.rejects(runScrub(args, c, () => {}, async () => {}), /unknown argument/);
+      assert.deepEqual(c.calls, []);
+    }
+  });
+
   test("--once runs one time in another patterns mode, with vendors left out, and changes no schedule", async () => {
     const c = client([{ machine: "mac", schedule, running: false, lastDryRun: report(true) }]);
     const code = await runScrub(["--dry-run", "--once", "on", "--except", "LANGWATCH_API_KEY,NPM_TOKEN"], c, () => {}, async () => {});

@@ -1351,6 +1351,10 @@ export async function runKv(argv: string[], io: VaultIO = defaultIO()): Promise<
     }
 
     case "scrub":
+      if (args.includes("--help") || args.includes("-h")) {
+        out(USAGE + "\n");
+        return 0;
+      }
       return runScrub(args, client, out, io.sleep);
 
     case "exec-provider": {
