@@ -656,8 +656,10 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
 
     func encodeFlags (release: Bool) -> Int
     {
+        // Button 0 is the left one; 1 is the middle one, which programs ignore
+        // or paste on.
         let encodedFlags = terminal.encodeButton(
-            button: 1,
+            button: 0,
             release: release,
             shift: false,
             meta: false,
@@ -675,6 +677,27 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
         }
     }
     
+    /// True when the program on screen takes clicks.
+    var tapsClick: Bool {
+        allowMouseReporting && terminal.mouseMode.sendButtonPress()
+    }
+
+    /// Clicks where the finger tapped.
+    func click (_ gestureRecognizer: UIGestureRecognizer)
+    {
+        sharedMouseEvent(gestureRecognizer: gestureRecognizer, release: false)
+        if terminal.mouseMode.sendButtonRelease() {
+            sharedMouseEvent(gestureRecognizer: gestureRecognizer, release: true)
+        }
+        let hit = calculateTapHit(gesture: gestureRecognizer).grid
+        if let place = hit.toScreenCoordinate(from: terminal.displayBuffer) {
+            didClick(row: place.row)
+        }
+    }
+
+    /// Called after a tap was sent to the program as a click on this screen row.
+    open func didClick (row: Int) {}
+
     // Returns the offsets into getTerminal().buffer.lines for the first visible and last visible lines
     func getVisibleLineRange () -> ClosedRange<Int> {
         let topVisibleLine = contentOffset.y/cellDimension.height
@@ -692,7 +715,7 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
     
     @objc func singleTap (_ gestureRecognizer: UITapGestureRecognizer)
     {
-        if isFirstResponder {
+        if isFirstResponder || tapsClick {
             guard gestureRecognizer.view != nil else { return }
                  
             if gestureRecognizer.state != .ended {
@@ -705,12 +728,8 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
                 return
             }
 
-            if allowMouseReporting && terminal.mouseMode.sendButtonPress() {
-                sharedMouseEvent(gestureRecognizer: gestureRecognizer, release: false)
-
-                if terminal.mouseMode.sendButtonRelease() {
-                    sharedMouseEvent(gestureRecognizer: gestureRecognizer, release: true)
-                }
+            if tapsClick {
+                click(gestureRecognizer)
             } else {
                 if selection.active {
                     selection.selectNone()
@@ -742,12 +761,8 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
             return
         }
         
-        if allowMouseReporting && terminal.mouseMode.sendButtonPress() {
-            sharedMouseEvent(gestureRecognizer: gestureRecognizer, release: false)
-            
-            if terminal.mouseMode.sendButtonRelease() {
-                sharedMouseEvent(gestureRecognizer: gestureRecognizer, release: true)
-            }
+        if tapsClick {
+            click(gestureRecognizer)
             return
         } else {
             let hit = calculateTapHit(gesture: gestureRecognizer).grid
@@ -767,12 +782,8 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
             return
         }
 
-        if allowMouseReporting && terminal.mouseMode.sendButtonPress() {
-            sharedMouseEvent(gestureRecognizer: gestureRecognizer, release: false)
-
-            if terminal.mouseMode.sendButtonRelease() {
-                sharedMouseEvent(gestureRecognizer: gestureRecognizer, release: true)
-            }
+        if tapsClick {
+            click(gestureRecognizer)
             return
         } else {
             let hit = calculateTapHit(gesture: gestureRecognizer).grid

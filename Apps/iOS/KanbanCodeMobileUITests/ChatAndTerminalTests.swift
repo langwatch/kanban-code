@@ -523,6 +523,32 @@ final class ChatAndTerminalTests: KanbanUITestCase {
         app.typeText("tmux set -g mouse off; clear\n")
     }
 
+    /// A tap clicks in a program that takes the mouse, without the keyboard:
+    /// tmux switches to the window whose name was tapped.
+    func testATapClicksInTheTerminal() throws {
+        openCard("card_wait")
+        app.segmentedControls["cardTabs"].buttons["Terminal"].tap()
+        let terminal = app.descendants(matching: .any)["terminalView"].firstMatch
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10))
+        sleep(2)
+        app.buttons["terminalKeyboard"].tap()
+        sleep(1)
+        app.typeText("tmux set status on; tmux set status-left ''; tmux rename-window first; tmux new-window -n second; clear\n")
+        XCTAssertTrue(waitFor(10) { screen(terminal).contains("second*") }, screen(terminal))
+        app.typeText("tmux set mouse on; clear\n")
+        app.buttons["terminalKeyboard"].tap()
+        XCTAssertTrue(waitFor(10) { !app.keyboards.firstMatch.exists })
+        sleep(1)
+        shot("32-terminal-before-tap")
+        let status = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1))
+        status.withOffset(CGVector(dx: 30, dy: -10)).tap()
+        XCTAssertTrue(waitFor(10) { screen(terminal).contains("first*") }, "the tap did not click: \(screen(terminal).suffix(200))")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a click raised the keyboard")
+        shot("33-terminal-after-tap")
+        app.buttons["terminalKeyboard"].tap()
+        app.typeText("tmux set mouse off; tmux kill-window -t second; clear\n")
+    }
+
     // MARK: Helpers
 
     private func clearComposer() {

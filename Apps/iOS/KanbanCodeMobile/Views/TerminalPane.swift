@@ -7,7 +7,55 @@ import KanbanCodeRemoteKit
 /// finger landed; `TerminalController` scrolls on a pan instead. It also
 /// reads the screen out to accessibility.
 final class RemoteTerminalView: TerminalView {
+    private var keyboardTask: Task<Void, Never>?
+
     override func mouseModeChanged(source: Terminal) {}
+
+    /// A click that puts the program's caret where the finger was, or lands on
+    /// a prompt box or its lower edge, is a click on a text box, so the
+    /// keyboard comes up. The program answers over the network, so it gets a
+    /// moment.
+    override func didClick(row: Int) {
+        keyboardTask?.cancel()
+        guard !isFirstResponder else { return }
+        keyboardTask = Task { [weak self] in
+            for _ in 0..<8 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let self, !self.isFirstResponder else { return }
+                if (row - 1...row).contains(where: self.isPromptBox(row:))
+                    || (row - 1...row + 1).contains(where: self.showsCaret(row:)) {
+                    _ = self.becomeFirstResponder()
+                    return
+                }
+            }
+        }
+    }
+
+    /// A bordered box that starts with a prompt sign. rush draws no caret in
+    /// its "describe a task" box while that is empty.
+    func isPromptBox(row: Int) -> Bool {
+        guard let line = getTerminal().getLine(row: row)?.translateToString(trimRight: true) else { return false }
+        // A cell the program skipped over holds a null, not a space.
+        return line.replacingOccurrences(of: "\0", with: " ").trimmingCharacters(in: .whitespaces).hasPrefix("│ ❯ ")
+    }
+
+    /// The terminal's own cursor, or the single reversed cell that rush and
+    /// other programs that hide it draw instead.
+    func showsCaret(row: Int) -> Bool {
+        let term = getTerminal()
+        if !term.cursorHidden { return term.getCursorLocation().y == row }
+        guard let line = term.getLine(row: row) else { return false }
+        var run = 0
+        for col in 0..<min(term.cols, line.count) {
+            if line[col].attribute.style.contains(.inverse) {
+                run += 1
+            } else {
+                if run == 1 { return true }
+                run = 0
+            }
+        }
+        return run == 1
+    }
 
     override var isAccessibilityElement: Bool {
         get { true }

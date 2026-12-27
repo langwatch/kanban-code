@@ -189,7 +189,7 @@ Settings > Sync keeps the agent setup the same on every master. The list lives i
 The command runs in a pseudo-terminal on the Mac.
 - Binary frames carry bytes both ways: the terminal's output to the client, keystrokes to the terminal.
 - A text frame `{"type":"resize","cols":N,"rows":M}` resizes the pseudo-terminal.
-- A text frame `{"type":"scroll","lines":N}` scrolls a tmux terminal's history, up when N is positive, as the Mac's own terminal does with the wheel: tmux copy-mode, left again on reaching the bottom. rush ignores it; it turns on mouse reporting, so a client scrolls it with wheel events (`CSI < 64;col;row M` up, `65` down) in the byte stream. An older server types unknown text frames into the terminal, so send `scroll` only when health lists `terminalScroll`.
+- A text frame `{"type":"scroll","lines":N}` scrolls a tmux terminal's history, up when N is positive, as the Mac's own terminal does with the wheel: tmux copy-mode, left again on reaching the bottom. rush ignores it; it turns on mouse reporting, so a client scrolls it with wheel events (`CSI < 64;col;row M` up, `65` down) and clicks with the left button (`CSI < 0;col;row M`, then the same ending in `m`) in the byte stream. An older server types unknown text frames into the terminal, so send `scroll` only when health lists `terminalScroll`.
 - Closing the socket ends that one viewer process. The session itself keeps running.
 
 ## Clients
