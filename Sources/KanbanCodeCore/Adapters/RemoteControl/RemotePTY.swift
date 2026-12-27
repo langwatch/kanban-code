@@ -83,13 +83,12 @@ final class RemotePTYProcess: @unchecked Sendable {
             cEnv.withUnsafeBufferPointer { envPtr in
                 let pid = forkpty(&master, nil, nil, &size)
                 if pid == 0 {
-                    #if os(Linux)
                     // The fork keeps the spawning thread's mask, and dispatch
-                    // threads block nearly every signal; a terminal needs them.
+                    // threads block nearly every signal; a terminal needs them
+                    // (SIGWINCH above all: without it no resize is seen).
                     var empty = sigset_t()
                     sigemptyset(&empty)
                     sigprocmask(SIG_SETMASK, &empty, nil)
-                    #endif
                     if let cDir { _ = chdir(cDir) }
                     _ = execve(cExecutable!, argsPtr.baseAddress!, envPtr.baseAddress!)
                     _exit(127)
