@@ -751,10 +751,7 @@ struct ContentView: View {
                 // When a channel/DM is selected the inspector shows chat instead of card detail.
                 boardView
                     .ignoresSafeArea(edges: .top)
-                    .inspector(isPresented: showInspector) {
-                        inspectorContent
-                            .inspectorColumnWidth(min: 600, ideal: 800, max: 1000)
-                    }
+                    .detailInspector(isPresented: showInspector) { inspectorContent }
             }
         }
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
