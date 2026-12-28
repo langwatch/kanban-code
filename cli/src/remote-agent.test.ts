@@ -435,6 +435,20 @@ describe("remote agent protocol", () => {
     await harness.end();
   });
 
+  test("keeps a multi-byte character split across output chunks intact", async () => {
+    const harness = startAgent();
+    // "Москва" in UTF-8, with the 2-byte "М" (d0 9c) cut between two writes.
+    const script =
+      "printf '\\320'; sleep 0.2; printf '\\234\\320\\276\\321\\201\\320\\272\\320\\262\\320\\260\\n';" +
+      " printf '\\320' 1>&2; sleep 0.2; printf '\\234\\320\\276\\n' 1>&2";
+    harness.send({ type: "exec", id: "e-utf8", argv: ["/bin/sh", "-c", script] });
+    const result = await harness.waitFor((m) => m.type === "exec-result", "exec-result");
+    assert.equal(result.stdout, "Москва\n");
+    assert.equal(result.stderr, "Мо\n");
+    assert.equal(result.code, 0);
+    await harness.end();
+  });
+
   test("passes stdin to an exec", async () => {
     const harness = startAgent();
     harness.send({ type: "exec", id: "e2", argv: ["/bin/cat"], stdin: "piped body" });
