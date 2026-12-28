@@ -287,7 +287,7 @@ struct PRSummaryPill: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular, in: .capsule)
+            .glass(in: .capsule)
             .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
             .modifier(HoverBrightness())
             .help(totalThreads > 0 ? "Open unresolved comment" : "Open pull request")

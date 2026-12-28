@@ -1031,7 +1031,7 @@ struct CardDetailView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .glassEffect(.regular, in: .circle)
+                    .glass(in: .circle)
                     .help(preferChatView ? "Show terminal" : "Show chat")
                     .padding(10)
                     }
@@ -1600,14 +1600,14 @@ struct CardDetailView: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular, in: .capsule)
+                        .glass(in: .capsule)
                         .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
                         .modifier(HoverBrightness())
                         .help("Open in editor")
                     }
 
                     actionsMenuButton
-                        .glassEffect(.regular, in: .capsule)
+                        .glass(in: .capsule)
                         .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
                         .modifier(HoverBrightness())
                         .help("More actions")
@@ -1681,7 +1681,7 @@ struct CardDetailView: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular, in: .capsule)
+        .glass(in: .capsule)
         .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
         .modifier(HoverBrightness())
         .help(isExpanded ? "Contract (⌘⏎)" : "Expand (⌘⏎)")
