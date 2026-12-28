@@ -28,7 +28,7 @@ public actor CoordinationStore {
         self.encoder = encoder
 
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .iso8601Tolerant
         self.decoder = decoder
     }
 
@@ -45,7 +45,7 @@ public actor CoordinationStore {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: filePath)) else { return [] }
 
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .iso8601Tolerant
         return (try? decoder.decode(LinksContainer.self, from: data).links) ?? []
     }
 

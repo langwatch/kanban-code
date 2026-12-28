@@ -25,7 +25,7 @@ public actor ChannelsStore {
         self.encoder = encoder
 
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .iso8601Tolerant
         self.decoder = decoder
     }
 

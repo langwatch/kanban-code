@@ -75,3 +75,18 @@ public enum ISO8601Timestamp {
         return era * 146097 + dayOfEra - 719468
     }
 }
+
+extension JSONDecoder.DateDecodingStrategy {
+    /// ISO 8601 with or without fractional seconds. The CLI writes
+    /// milliseconds, which Foundation's own `.iso8601` rejects before macOS 26.
+    static var iso8601Tolerant: Self {
+        .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let text = try container.decode(String.self)
+            guard let date = ISO8601Timestamp.parse(text) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "bad date \(text)")
+            }
+            return date
+        }
+    }
+}
