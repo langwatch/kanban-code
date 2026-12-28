@@ -92,7 +92,7 @@ public actor QueuedPromptJournal {
             return []
         }
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .iso8601Tolerant
         return data.split(separator: 0x0A).compactMap {
             try? decoder.decode(QueuedPromptJournalEntry.self, from: Data($0))
         }

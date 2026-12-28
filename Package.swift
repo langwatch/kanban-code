@@ -114,7 +114,7 @@ targets.append(
 let package = Package(
     name: "KanbanCode",
     platforms: [
-        .macOS(.v26),
+        .macOS(.v15),
         .iOS(.v26),
     ],
     products: products,

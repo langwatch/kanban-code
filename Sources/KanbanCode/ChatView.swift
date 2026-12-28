@@ -575,7 +575,7 @@ private struct ChatMessageList: View {
             // The chat is a page of selectable text, so without this the
             // pointer stays the caret it is over the words behind the pill.
             .pointerStyle(.link)
-            .glassEffect(.regular, in: .capsule)
+            .glass(in: .capsule)
             .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
             // Below the search bar, which owns the same corner of the view.
             .padding(.top, showSearch ? 44 : 8)
@@ -641,7 +641,7 @@ private struct ChatMessageList: View {
             // The chat is a page of selectable text, so without this the
             // pointer stays the caret it is over the words behind the pill.
             .pointerStyle(.link)
-            .glassEffect(.regular, in: .capsule)
+            .glass(in: .capsule)
             .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
             .padding(.bottom, 8)
             .transition(.move(edge: .bottom).combined(with: .opacity))

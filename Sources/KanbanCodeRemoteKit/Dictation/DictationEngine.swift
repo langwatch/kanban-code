@@ -30,6 +30,7 @@ public struct DictationFailure: LocalizedError {
 }
 
 /// A transcriber and its analyzer with the language's model loaded, ready to take audio.
+@available(macOS 26.0, iOS 26.0, *)
 final class VoiceModel: @unchecked Sendable {
     let locale: String
     let transcriber: SpeechTranscriber
@@ -45,6 +46,7 @@ final class VoiceModel: @unchecked Sendable {
 }
 
 /// Keeps one loaded model for five idle minutes after a dictation, so the next one starts warm.
+@available(macOS 26.0, iOS 26.0, *)
 actor VoiceModelShelf {
     static let shared = VoiceModelShelf()
     static let idle: Duration = .seconds(300)
@@ -72,6 +74,7 @@ actor VoiceModelShelf {
 /// Apple's on-device SpeechTranscriber fed from the microphone; speech never leaves the device.
 /// The microphone starts at once and its sound waits in a buffer while the model loads or
 /// downloads, then goes to the analyzer.
+@available(macOS 26.0, iOS 26.0, *)
 public final class TranscriberDictation: DictationEngine, @unchecked Sendable {
     private var audio: AVAudioEngine?
     private var model: Task<Running, Error>?

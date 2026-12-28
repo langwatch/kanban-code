@@ -242,6 +242,10 @@ public final class ComposerDictation {
                 script: script, loading: Double(settings["KANBANCODE_DICTATION_LOAD"] ?? "") ?? 0,
                 failure: settings["KANBANCODE_DICTATION_FAIL"])
         }
+        // Not reached before macOS 26: `findLanguages` is empty there, so dictation is never offered.
+        guard #available(macOS 26.0, iOS 26.0, *) else {
+            return ScriptedDictation(script: "", failure: "Dictation needs macOS 26 or later.")
+        }
         return TranscriberDictation()
     }
 
@@ -259,7 +263,7 @@ public final class ComposerDictation {
             supported = (launchSettings["KANBANCODE_DICTATION_LOCALES"] ?? "en_US,en_GB,pt_BR,fr_FR").split(separator: ",").map(String.init)
             installed = supported
         } else {
-            guard SpeechTranscriber.isAvailable else { return Languages() }
+            guard #available(macOS 26.0, iOS 26.0, *), SpeechTranscriber.isAvailable else { return Languages() }
             supported = await SpeechTranscriber.supportedLocales.map(\.identifier)
             installed = await SpeechTranscriber.installedLocales.map(\.identifier)
             let system = Locale(identifier: Locale.preferredLanguages.first ?? Locale.current.identifier)

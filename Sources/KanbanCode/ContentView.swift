@@ -751,10 +751,7 @@ struct ContentView: View {
                 // When a channel/DM is selected the inspector shows chat instead of card detail.
                 boardView
                     .ignoresSafeArea(edges: .top)
-                    .inspector(isPresented: showInspector) {
-                        inspectorContent
-                            .inspectorColumnWidth(min: 600, ideal: 800, max: 1000)
-                    }
+                    .detailInspector(isPresented: showInspector) { inspectorContent }
             }
         }
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -1636,6 +1633,9 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $sidebarVisibility) {
             sidebarContent
+                // macOS 15 only honours this on the column, macOS 26 on the split view below.
+                // The width must come last, or macOS 15 ignores it.
+                .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 720)
         } detail: {
         boardWithHandlers
@@ -1741,7 +1741,9 @@ struct ContentView: View {
                         }
                     }
 
-                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                    if #available(macOS 26.0, *) {
+                        ToolbarSpacer(.fixed, placement: .primaryAction)
+                    }
 
                     ToolbarItem(placement: .primaryAction) {
                         if let path = card.link.worktreeLink?.path ?? card.link.projectPath {
@@ -1779,7 +1781,9 @@ struct ContentView: View {
                 }
 
                 if tbVis.showInspectorToggle {
-                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                    if #available(macOS 26.0, *) {
+                        ToolbarSpacer(.fixed, placement: .primaryAction)
+                    }
 
                     ToolbarItem(placement: .primaryAction) {
                         Button {

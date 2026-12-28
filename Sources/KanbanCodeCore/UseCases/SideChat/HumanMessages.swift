@@ -46,7 +46,7 @@ public final class HumanMessageLog: @unchecked Sendable {
 
     private static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .iso8601Tolerant
         return decoder
     }()
 

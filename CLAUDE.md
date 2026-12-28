@@ -12,7 +12,7 @@ make run-app         # build + launch the app
 
 - **KanbanCodeCore** (`Sources/KanbanCodeCore/`) — pure Swift library, no UI. Domain entities, use cases, adapters.
 - **KanbanCode** (`Sources/KanbanCode/`) — SwiftUI + AppKit macOS app. Views, toolbar, system tray.
-- Deployment target: **macOS 26** (swift-tools-version 6.2). No need for `#available` checks.
+- Deployment target: **macOS 15** (swift-tools-version 6.2), built with the macOS 26 SDK. macOS 26 APIs need an `#available` check; for glass use `.glass(in:)` from `GlassHelpers.swift`.
 - **Elm-like unidirectional state** — see [`docs/architecture.md`](docs/architecture.md) for full details.
   - All state lives in `AppState` struct (single source of truth).
   - All mutations go through `store.dispatch(action)` → pure `Reducer` → async `Effect`s.
